@@ -13,6 +13,31 @@ from datetime import datetime
 if sys.version_info < (3, 6):
     sys.exit('需要 Python 3.6 及以上版本（当前 %s）' % sys.version.split()[0])
 
+
+def _ensure_console_encoding():
+    """Windows 控制台默认 GBK，打印 emoji 会抛 UnicodeEncodeError：
+    编码不支持时把输出流降级为 errors='replace'，保证 CLI 不因此崩溃。"""
+    for name in ('stdout', 'stderr'):
+        stream = getattr(sys, name)
+        try:
+            '🏥'.encode(getattr(stream, 'encoding', None) or 'utf-8')
+            continue
+        except (UnicodeEncodeError, LookupError, AttributeError):
+            pass
+        try:
+            stream.reconfigure(errors='replace')        # Python 3.7+
+        except AttributeError:                          # Python 3.6
+            import io
+            buffer = getattr(stream, 'buffer', None)
+            if buffer is None:
+                continue
+            wrapped = io.TextIOWrapper(buffer, encoding=stream.encoding or 'utf-8',
+                                       errors='replace', line_buffering=True)
+            setattr(sys, name, wrapped)
+
+
+_ensure_console_encoding()
+
 # 确保 src 包可导入
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -368,7 +393,7 @@ if GUI_AVAILABLE:
             self.root = root
             self.session = session
             self.user = session['user']
-            self.root.title("🏥 患者监护系统 - Patient Monitoring System")
+            self.root.title("患者监护系统 - Patient Monitoring System")
             self.root.geometry("1100x700")
             self.root.minsize(950, 600)
             init_database()
@@ -444,7 +469,7 @@ if GUI_AVAILABLE:
             self.notebook.pack(fill=tk.BOTH, expand=True)
 
             # Tab 1: 实时监测
-            t1 = ttk.Frame(self.notebook); self.notebook.add(t1, text="📊 实时监测")
+            t1 = ttk.Frame(self.notebook); self.notebook.add(t1, text="实时监测")
             info_frame = ttk.LabelFrame(t1, text=" 患者基本信息 ")
             info_frame.pack(fill=tk.X, padx=8, pady=8)
             self.info_labels = {}
@@ -469,7 +494,7 @@ if GUI_AVAILABLE:
                 self.threshold_labels[m] = lbl
 
             # Tab 2: 报警
-            t2 = ttk.Frame(self.notebook); self.notebook.add(t2, text="🔔 待处理报警")
+            t2 = ttk.Frame(self.notebook); self.notebook.add(t2, text="待处理报警")
             tb = ttk.Frame(t2); tb.pack(fill=tk.X, padx=8, pady=8)
             ttk.Button(tb, text="确认选中报警", command=self._on_confirm_alarm).pack(side=tk.LEFT)
             ttk.Button(tb, text="刷新", command=self._refresh_alarm).pack(side=tk.LEFT, padx=5)
@@ -484,7 +509,7 @@ if GUI_AVAILABLE:
             self.alarm_tree.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0,8))
 
             # Tab 3: 历史日志
-            t3 = ttk.Frame(self.notebook); self.notebook.add(t3, text="📋 历史日志")
+            t3 = ttk.Frame(self.notebook); self.notebook.add(t3, text="历史日志")
             hcols = ('time','pulse','temp','sbp','dbp','hr','ecg')
             self.history_tree = ttk.Treeview(t3, columns=hcols, show='headings')
             for c, t in zip(hcols, ['时间','脉搏','体温','收缩压','舒张压','心率','ECG']):
@@ -582,7 +607,7 @@ if GUI_AVAILABLE:
             top.title("⚠️ 生理信号超限报警")
             top.geometry("560x280")
             top.configure(bg='#fff3cd'); top.attributes('-topmost', True)
-            tk.Label(top, text="🚨 检测到以下患者生理信号超出安全范围！",
+            tk.Label(top, text="⚠ 检测到以下患者生理信号超出安全范围！",
                      font=("",12,"bold"), bg='#fff3cd', fg='#d9534f').pack(pady=10)
             frame = ttk.Frame(top); frame.pack(fill=tk.BOTH, expand=True, padx=15, pady=5)
             tree = ttk.Treeview(frame, columns=('name','metric','value','range'), show='headings', height=6)
@@ -695,8 +720,8 @@ if GUI_AVAILABLE:
                     open(path,'w',encoding='utf-8').write(report)
                     messagebox.showinfo("成功", f"已保存:\n{path}")
             bf = ttk.Frame(dlg); bf.pack(fill=tk.X, pady=5)
-            ttk.Button(bf, text="💾 保存报告", command=save).pack(side=tk.LEFT, padx=10)
-            ttk.Button(bf, text="🖨 打印",
+            ttk.Button(bf, text="保存报告", command=save).pack(side=tk.LEFT, padx=10)
+            ttk.Button(bf, text="打印",
                        command=lambda: self._print_patient(self.selected_patient_id, parent=dlg)
                        ).pack(side=tk.LEFT, padx=4)
             ttk.Button(bf, text="关闭", command=dlg.destroy).pack(side=tk.RIGHT, padx=10)
@@ -759,7 +784,7 @@ if GUI_AVAILABLE:
                 modal("打印", res['message'], parent=parent)
 
             bf = ttk.Frame(dlg); bf.pack(pady=10)
-            ttk.Button(bf, text="🖨 直接打印", command=do_direct).pack(side=tk.LEFT, padx=6)
+            ttk.Button(bf, text="直接打印", command=do_direct).pack(side=tk.LEFT, padx=6)
             ttk.Button(bf, text="浏览器打印预览", command=do_preview).pack(side=tk.LEFT, padx=6)
             ttk.Button(bf, text="取消", command=dlg.destroy).pack(side=tk.LEFT, padx=6)
 
@@ -826,7 +851,7 @@ def _login_dialog(root):
     dlg.title("登录 - 患者监护系统")
     dlg.geometry("380x260")
     dlg.transient(root); dlg.grab_set(); dlg.resizable(False, False)
-    tk.Label(dlg, text="🏥 患者监护系统", font=("", 14, "bold")).pack(pady=(18, 2))
+    tk.Label(dlg, text="患者监护系统", font=("", 14, "bold")).pack(pady=(18, 2))
     tk.Label(dlg, text="请使用院内账号登录，所有操作将记入审计日志",
              foreground="#888").pack()
     frm = ttk.Frame(dlg); frm.pack(pady=12)
