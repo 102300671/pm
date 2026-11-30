@@ -9,7 +9,15 @@ import sys
 import threading
 import webbrowser
 from datetime import datetime
-from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from socketserver import ThreadingMixIn
+
+
+class ThreadingHTTPServer(ThreadingMixIn, HTTPServer):
+    """每请求一线程的 HTTP 服务（等价于 3.7+ 的 http.server.ThreadingHTTPServer，
+    自己实现以兼容 Python 3.6）"""
+    daemon_threads = True
+    allow_reuse_address = True
 from urllib.parse import urlparse, parse_qs
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))

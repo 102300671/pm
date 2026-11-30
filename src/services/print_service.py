@@ -268,7 +268,8 @@ def build_report_html(patient_id, operator='', start_time=None, end_time=None,
 def _run(cmd, timeout=10):
     """执行探测命令；失败时返回空字符串，不抛异常"""
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               universal_newlines=True, timeout=timeout)
     except (OSError, subprocess.SubprocessError):
         return ''
     return proc.stdout if proc.returncode == 0 else ''
@@ -420,7 +421,8 @@ def _submit(kind, detail, path, printer=None, title='患者病情报告'):
         raise PrintError(detail or '没有可用的打印命令')
 
     try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                               universal_newlines=True, timeout=30)
     except FileNotFoundError:
         raise PrintError(f'打印命令不存在: {cmd[0]}')
     except subprocess.TimeoutExpired:

@@ -16,13 +16,13 @@
 
 | 分类 | 选型 |
 |------|------|
-| 语言 | Python 3.10+ |
+| 语言 | Python 3.6+（f-string 起始版本，已在 3.12 实测） |
 | 数据库 | SQLite 3 |
 | GUI | tkinter (Python 标准库) |
 | 定时任务 | threading 后台线程（30 秒周期） |
 | 安全 | PBKDF2 口令散列 + 会话令牌 + 角色授权 + 操作审计 |
 
-**零外部依赖**，Python 标准库即可运行。
+**零外部依赖**，Python 标准库即可运行；Python 3.6 及以上均可（无需 3.7+ 的 `ThreadingHTTPServer` / `capture_output`）。
 
 ## 🚀 快速开始
 

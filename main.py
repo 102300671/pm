@@ -9,6 +9,10 @@ import time
 import getpass
 from datetime import datetime
 
+# 最低版本要求：f-string 等语法从 3.6 起可用
+if sys.version_info < (3, 6):
+    sys.exit('需要 Python 3.6 及以上版本（当前 %s）' % sys.version.split()[0])
+
 # 确保 src 包可导入
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
