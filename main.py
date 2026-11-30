@@ -386,6 +386,101 @@ def _cli_alarm(violations):
 
 REFRESH_MS = 3000
 
+# ── 扁平化主题（与 Web 端同一套视觉语言）────────────────────────
+UI_BG = '#f4f6fb'
+UI_CARD = '#ffffff'
+UI_LINE = '#e3e8f2'
+UI_TEXT = '#0f172a'
+UI_MUTED = '#64748b'
+UI_ACCENT = '#2563eb'
+UI_ACCENT_2 = '#1d4ed8'
+UI_HEAD = '#f1f5fb'
+UI_SOFT = '#f9fbfe'
+UI_FONT = 'TkDefaultFont'
+
+
+def _pick_ui_font(root):
+    """优先使用系统里较现代的中文无衬线字体"""
+    try:
+        import tkinter.font as tkfont
+        families = set(tkfont.families(root))
+    except Exception:
+        families = set()
+    for name in ('Microsoft YaHei UI', 'Microsoft YaHei', 'PingFang SC',
+                 'Noto Sans CJK SC', 'WenQuanYi Micro Hei', 'DejaVu Sans'):
+        if name in families:
+            return name
+    return 'TkDefaultFont'
+
+
+def _setup_styles(root):
+    """clam + 自定义配色：去掉 90 年代灰底凸起控件，换成扁平卡片风格"""
+    global UI_FONT
+    UI_FONT = _pick_ui_font(root)
+    style = ttk.Style(root)
+    try:
+        style.theme_use('clam')
+    except tk.TclError:
+        pass
+    root.configure(bg=UI_BG)
+
+    base = (UI_FONT, 10)
+    style.configure('.', background=UI_CARD, foreground=UI_TEXT, font=base)
+    style.configure('TFrame', background=UI_CARD)
+    style.configure('Bg.TFrame', background=UI_BG)
+    style.configure('TLabel', background=UI_CARD, foreground=UI_TEXT, font=base)
+    style.configure('Muted.TLabel', background=UI_CARD, foreground=UI_MUTED,
+                    font=(UI_FONT, 9))
+    style.configure('KpiLabel.TLabel', background=UI_CARD, foreground=UI_MUTED,
+                    font=(UI_FONT, 9))
+    style.configure('KpiValue.TLabel', background=UI_CARD, foreground=UI_TEXT,
+                    font=(UI_FONT, 15, 'bold'))
+
+    style.configure('TButton', background='#eef2f8', foreground=UI_TEXT,
+                    borderwidth=0, focusthickness=0, padding=(12, 6),
+                    font=(UI_FONT, 10))
+    style.map('TButton',
+              background=[('active', '#e2e8f2'), ('pressed', '#dbe3ef'),
+                          ('disabled', '#f3f5f9')],
+              foreground=[('disabled', '#98a2b3')])
+    style.configure('Accent.TButton', background=UI_ACCENT, foreground='#ffffff',
+                    borderwidth=0, padding=(14, 6), font=(UI_FONT, 10, 'bold'))
+    style.map('Accent.TButton',
+              background=[('active', UI_ACCENT_2), ('pressed', UI_ACCENT_2)],
+              foreground=[('disabled', '#cfe0ff')])
+    style.configure('Danger.TButton', background='#fef2f2', foreground='#dc2626')
+    style.map('Danger.TButton', background=[('active', '#fee2e2')])
+
+    style.configure('TLabelframe', background=UI_CARD, bordercolor=UI_LINE,
+                    relief='solid', borderwidth=1)
+    style.configure('TLabelframe.Label', background=UI_CARD, foreground=UI_MUTED,
+                    font=(UI_FONT, 9, 'bold'))
+
+    style.configure('TNotebook', background=UI_BG, borderwidth=0,
+                    tabmargins=(0, 4, 0, 0))
+    style.configure('TNotebook.Tab', background='#e8edf6', foreground=UI_MUTED,
+                    padding=(18, 8), borderwidth=0, font=(UI_FONT, 10))
+    style.map('TNotebook.Tab',
+              background=[('selected', UI_CARD)],
+              foreground=[('selected', UI_ACCENT)])
+
+    style.configure('Treeview', background=UI_CARD, fieldbackground=UI_CARD,
+                    foreground=UI_TEXT, rowheight=30, borderwidth=0,
+                    font=(UI_FONT, 10))
+    style.map('Treeview',
+              background=[('selected', '#dbeafe')],
+              foreground=[('selected', UI_TEXT)])
+    style.configure('Treeview.Heading', background=UI_HEAD, foreground=UI_MUTED,
+                    relief='flat', borderwidth=0, padding=(8, 8),
+                    font=(UI_FONT, 9, 'bold'))
+    style.map('Treeview.Heading', background=[('active', '#e6edf8')])
+
+    style.configure('TEntry', fieldbackground=UI_CARD, bordercolor=UI_LINE,
+                    lightcolor=UI_LINE, darkcolor=UI_LINE, padding=6)
+    style.configure('TCombobox', fieldbackground=UI_CARD, padding=5)
+    style.configure('TPanedwindow', background=UI_BG)
+
+
 if GUI_AVAILABLE:
     class PatientMonitorApp:
         """主应用"""
@@ -394,9 +489,10 @@ if GUI_AVAILABLE:
             self.session = session
             self.user = session['user']
             self.root.title("患者监护系统 - Patient Monitoring System")
-            self.root.geometry("1100x700")
-            self.root.minsize(950, 600)
+            self.root.geometry("1180x760")
+            self.root.minsize(1000, 640)
             init_database()
+            _setup_styles(self.root)
             self.monitor = MonitorService(
                 interval=30,
                 on_alarm=self._handle_alarm,
@@ -408,6 +504,25 @@ if GUI_AVAILABLE:
 
         def _audit(self, action, target='', detail=''):
             auth_service.audit(self.user, action, target=target, detail=detail, ip='local')
+
+        def _build_kpis(self):
+            bar = tk.Frame(self.root, bg=UI_BG)
+            bar.pack(fill=tk.X, padx=10, pady=(10, 0))
+            self.kpi_vars = {}
+            cards = [('patients', '在院患者'), ('alarms', '待处理报警'),
+                     ('updated', '最后刷新'), ('who', '当前用户')]
+            for i, (key, title) in enumerate(cards):
+                card = tk.Frame(bar, bg=UI_CARD, highlightbackground=UI_LINE,
+                                highlightthickness=1)
+                card.pack(side=tk.LEFT, fill=tk.X, expand=True,
+                          padx=(0 if i == 0 else 8, 0))
+                tk.Label(card, text=title, bg=UI_CARD, fg=UI_MUTED,
+                         font=(UI_FONT, 9)).pack(anchor='w', padx=14, pady=(9, 0))
+                var = tk.StringVar(value='—')
+                self.kpi_vars[key] = var
+                tk.Label(card, textvariable=var, bg=UI_CARD, fg=UI_TEXT,
+                         font=(UI_FONT, 14, 'bold')).pack(anchor='w', padx=14, pady=(1, 9))
+            self.kpi_vars['who'].set(f"{self.user['display_name']} · {self.user['role_name']}")
 
         def _build_ui(self):
             menubar = tk.Menu(self.root)
@@ -435,12 +550,15 @@ if GUI_AVAILABLE:
 
             self.status_var = tk.StringVar(value="系统启动中...")
             tk.Label(self.root, textvariable=self.status_var, anchor='w',
-                     relief=tk.SUNKEN, bd=1).pack(side=tk.BOTTOM, fill=tk.X)
+                     bg=UI_BG, fg=UI_MUTED, padx=14, pady=6,
+                     font=(UI_FONT, 9)).pack(side=tk.BOTTOM, fill=tk.X)
+
+            self._build_kpis()
 
             paned = ttk.Panedwindow(self.root, orient=tk.HORIZONTAL)
-            paned.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
+            paned.pack(fill=tk.BOTH, expand=True, padx=10, pady=(6, 8))
 
-            left = ttk.LabelFrame(paned, text=" 患者列表（在院） ")
+            left = ttk.LabelFrame(paned, text=" 在院患者 ")
             paned.add(left, weight=1)
             sf = ttk.Frame(left); sf.pack(fill=tk.X, padx=5, pady=(5, 2))
             ttk.Label(sf, text="搜索:").pack(side=tk.LEFT)
@@ -453,11 +571,14 @@ if GUI_AVAILABLE:
                 self.patient_tree.heading(c, text=t); self.patient_tree.column(c, width=w, anchor='center')
             self.patient_tree.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
             self.patient_tree.bind('<<TreeviewSelect>>', self._on_patient_select)
+            self.patient_tree.tag_configure('odd', background=UI_SOFT)
             bf = ttk.Frame(left); bf.pack(fill=tk.X, padx=5, pady=5)
             can_write = auth_service.can(self.user, 'patient.write')
-            self.btn_add = ttk.Button(bf, text="新增", command=self._on_add_patient)
+            self.btn_add = ttk.Button(bf, text="＋ 新增", style='Accent.TButton',
+                                      command=self._on_add_patient)
             self.btn_add.pack(side=tk.LEFT, padx=2)
-            self.btn_discharge = ttk.Button(bf, text="出院", command=self._on_discharge)
+            self.btn_discharge = ttk.Button(bf, text="办理出院", style='Danger.TButton',
+                                            command=self._on_discharge)
             self.btn_discharge.pack(side=tk.LEFT, padx=2)
             if not can_write:
                 self.btn_add.state(['disabled'])
@@ -482,21 +603,25 @@ if GUI_AVAILABLE:
             dcols = ('time','pulse','temp','sbp','dbp','hr','ecg','status')
             self.data_tree = ttk.Treeview(dlg, columns=dcols, show='headings', height=6)
             for c, t in zip(dcols, ['时间','脉搏','体温','收缩压','舒张压','心率','ECG','状态']):
-                self.data_tree.heading(c, text=t); self.data_tree.column(c, width=90, anchor='center')
+                self.data_tree.heading(c, text=t)
+                self.data_tree.column(c, width=140 if c == 'time' else 90, anchor='center')
             self.data_tree.column('ecg', width=140); self.data_tree.column('status', width=70)
             self.data_tree.pack(fill=tk.X, padx=5, pady=5)
             thf = ttk.LabelFrame(t1, text=" 安全阈值 "); thf.pack(fill=tk.X, padx=8, pady=4)
             self.threshold_labels = {}
             for i, m in enumerate(['pulse','temperature','systolic_bp','diastolic_bp','heart_rate']):
-                ttk.Label(thf, text=METRIC_NAMES[m]+":", font=("",9,"bold")).grid(
-                    row=0, column=i, padx=10, pady=6, sticky='w')
-                lbl = ttk.Label(thf, text="—"); lbl.grid(row=0, column=i, padx=(80,10), pady=6, sticky='w')
+                ttk.Label(thf, text=METRIC_NAMES[m], style='Muted.TLabel').grid(
+                    row=0, column=i, padx=12, pady=(6, 0), sticky='w')
+                lbl = ttk.Label(thf, text="—")
+                lbl.grid(row=1, column=i, padx=12, pady=(0, 8), sticky='w')
+                thf.columnconfigure(i, weight=1, uniform='th')
                 self.threshold_labels[m] = lbl
 
             # Tab 2: 报警
             t2 = ttk.Frame(self.notebook); self.notebook.add(t2, text="待处理报警")
             tb = ttk.Frame(t2); tb.pack(fill=tk.X, padx=8, pady=8)
-            ttk.Button(tb, text="确认选中报警", command=self._on_confirm_alarm).pack(side=tk.LEFT)
+            ttk.Button(tb, text="确认选中报警", style='Accent.TButton',
+                       command=self._on_confirm_alarm).pack(side=tk.LEFT)
             ttk.Button(tb, text="刷新", command=self._refresh_alarm).pack(side=tk.LEFT, padx=5)
             self.alarm_count_var = tk.StringVar(value="")
             ttk.Label(tb, textvariable=self.alarm_count_var, foreground='red',
@@ -507,6 +632,7 @@ if GUI_AVAILABLE:
                 self.alarm_tree.heading(c, text=t); self.alarm_tree.column(c, width=110, anchor='center')
             self.alarm_tree.column('metric', width=140)
             self.alarm_tree.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0,8))
+            self.alarm_tree.tag_configure('odd', background=UI_SOFT)
 
             # Tab 3: 历史日志
             t3 = ttk.Frame(self.notebook); self.notebook.add(t3, text="历史日志")
@@ -516,6 +642,7 @@ if GUI_AVAILABLE:
                 self.history_tree.heading(c, text=t)
                 self.history_tree.column(c, width=110 if c!='ecg' else 140, anchor='center')
             self.history_tree.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+            self.history_tree.tag_configure('odd', background=UI_SOFT)
 
         def _schedule_refresh(self): self.root.after(0, self._refresh)
 
@@ -523,21 +650,28 @@ if GUI_AVAILABLE:
             self._refresh_patient_list()
             self._refresh_selected_patient()
             self._refresh_alarm()
+            now = datetime.now().strftime('%H:%M:%S')
             self.status_var.set(
                 f"用户: {self.user['display_name']}（{self.user['role_name']}）"
-                f"  |  最后更新: {datetime.now().strftime('%H:%M:%S')}"
-                f"  |  定时采集运行中 (间隔 30 秒)")
+                f"  |  最后更新: {now}  |  定时采集运行中 (间隔 30 秒)")
+            self.kpi_vars['patients'].set(str(len(self.patient_tree.get_children())))
+            self.kpi_vars['alarms'].set(str(len(self.alarm_tree.get_children())))
+            self.kpi_vars['updated'].set(now)
             self.root.after(REFRESH_MS, self._refresh)
 
         def _refresh_patient_list(self):
             for item in self.patient_tree.get_children():
                 self.patient_tree.delete(item)
             kw = self.search_var.get().strip()
-            for p in PatientService.list_active():
+            for idx, p in enumerate(PatientService.list_active()):
                 if kw and kw not in (p['name'] or '') and kw not in (p['ward_no'] or ''):
                     continue
                 self.patient_tree.insert('', tk.END, iid=str(p['patient_id']),
-                    values=(p['patient_id'], p['name'], p['gender'], p['ward_no'], p['bed_no']))
+                    values=(p['patient_id'], p['name'], p['gender'], p['ward_no'], p['bed_no']),
+                    tags=('odd',) if idx % 2 else ())
+            # 刷新重排后恢复选中项，避免每 3 秒把高亮清掉
+            if self.selected_patient_id and self.patient_tree.exists(str(self.selected_patient_id)):
+                self.patient_tree.selection_set(str(self.selected_patient_id))
 
         def _on_patient_select(self, _e):
             sel = self.patient_tree.selection()
@@ -565,19 +699,22 @@ if GUI_AVAILABLE:
                 self.threshold_labels[m].config(
                     text=f"{t['lower_bound']} ~ {t['upper_bound']} {METRIC_UNITS[m]}" if t else "—")
             for it in self.data_tree.get_children(): self.data_tree.delete(it)
-            for l in LogDAO.get_latest(pid, limit=10):
+            for idx, l in enumerate(LogDAO.get_latest(pid, limit=10)):
                 st = self._judge(pid, l)
-                stxt = {'ok':'✅ 正常','warn':'⚠️ 超限'}.get(st,'—')
+                stxt = {'ok':'正常','warn':'超限'}.get(st,'—')
                 self.data_tree.insert('', tk.END, values=(
                     l['record_time'], l['pulse'], l['temperature'],
                     l['systolic_bp'], l['diastolic_bp'], l['heart_rate'],
-                    l['ecg_summary'], stxt), tags=('warn' if st=='warn' else '',))
-            self.data_tree.tag_configure('warn', background='#ffdddd')
+                    l['ecg_summary'], stxt),
+                    tags=('warn',) if st == 'warn' else (('odd',) if idx % 2 else ()))
+            self.data_tree.tag_configure('warn', background='#fff1f2')
+            self.data_tree.tag_configure('odd', background=UI_SOFT)
             for it in self.history_tree.get_children(): self.history_tree.delete(it)
-            for l in LogDAO.get_range(pid)[-50:]:
+            for idx, l in enumerate(LogDAO.get_range(pid)[-50:]):
                 self.history_tree.insert('', tk.END, values=(
                     l['record_time'], l['pulse'], l['temperature'],
-                    l['systolic_bp'], l['diastolic_bp'], l['heart_rate'], l['ecg_summary']))
+                    l['systolic_bp'], l['diastolic_bp'], l['heart_rate'], l['ecg_summary']),
+                    tags=('odd',) if idx % 2 else ())
 
         def _judge(self, pid, log):
             t_map = {t['metric_type']: t for t in ThresholdDAO.get_by_patient(pid)}
@@ -591,13 +728,14 @@ if GUI_AVAILABLE:
         def _refresh_alarm(self):
             for it in self.alarm_tree.get_children(): self.alarm_tree.delete(it)
             alarms = AlarmService.list_pending()
-            for a in alarms:
+            for idx, a in enumerate(alarms):
                 mt = a['metric_type']
                 self.alarm_tree.insert('', tk.END, iid=str(a['alarm_id']), values=(
                     a['alarm_time'], a['patient_name'], f"{a['ward_no']}-{a['bed_no']}",
                     METRIC_NAMES.get(mt, mt), a['current_value'],
                     f"{a['threshold_lower']} ~ {a['threshold_upper']}",
-                    VIOLATION_NAMES.get(a.get('violation_type') or '', '-')))
+                    VIOLATION_NAMES.get(a.get('violation_type') or '', '-')),
+                    tags=('odd',) if idx % 2 else ())
             self.alarm_count_var.set(f"待处理: {len(alarms)}")
 
         def _handle_alarm(self, vs): self.root.after(0, lambda: self._alarm_dialog(vs))
@@ -606,9 +744,10 @@ if GUI_AVAILABLE:
             top = tk.Toplevel(self.root)
             top.title("⚠️ 生理信号超限报警")
             top.geometry("560x280")
-            top.configure(bg='#fff3cd'); top.attributes('-topmost', True)
+            top.configure(bg=UI_CARD); top.attributes('-topmost', True)
             tk.Label(top, text="⚠ 检测到以下患者生理信号超出安全范围！",
-                     font=("",12,"bold"), bg='#fff3cd', fg='#d9534f').pack(pady=10)
+                     font=(UI_FONT, 12, "bold"), bg=UI_CARD,
+                     fg='#dc2626').pack(pady=10)
             frame = ttk.Frame(top); frame.pack(fill=tk.BOTH, expand=True, padx=15, pady=5)
             tree = ttk.Treeview(frame, columns=('name','metric','value','range'), show='headings', height=6)
             for c,t,w in [('name','患者',100),('metric','指标',100),('value','当前值',100),('range','安全范围',150)]:
@@ -621,8 +760,8 @@ if GUI_AVAILABLE:
                     v['patient_name'], v['metric_name'],
                     f"{v['current_value']} {unit} ({dir})",
                     f"{v['lower_bound']} ~ {v['upper_bound']} {unit}"))
-            tk.Button(top, text="我知道了", command=top.destroy,
-                      bg='#d9534f', fg='white', width=15).pack(pady=10)
+            ttk.Button(top, text="我知道了", style='Accent.TButton',
+                       command=top.destroy).pack(pady=10)
 
         def _on_confirm_alarm(self):
             sel = self.alarm_tree.selection()
@@ -653,7 +792,8 @@ if GUI_AVAILABLE:
                 self._audit('patient.add', target=f'P{pid:03d}', detail=f"姓名 {data['name']}")
                 messagebox.showinfo("成功", f"新增 P{pid:03d}", parent=dlg)
                 dlg.destroy(); self._refresh()
-            ttk.Button(dlg, text="提交", command=submit).grid(row=7, column=0, columnspan=2, pady=15)
+            ttk.Button(dlg, text="提交", style='Accent.TButton',
+                       command=submit).grid(row=7, column=0, columnspan=2, pady=15)
 
         def _on_discharge(self):
             if not self.selected_patient_id:
@@ -700,7 +840,8 @@ if GUI_AVAILABLE:
                         messagebox.showerror("错误", f"{METRIC_NAMES[m]}: 请输入数字", parent=dlg); return
                 messagebox.showinfo("成功", "阈值已保存", parent=dlg)
                 dlg.destroy(); self._refresh_selected_patient()
-            ttk.Button(dlg, text="保存", command=save).grid(row=6, column=1, columnspan=2, pady=20)
+            ttk.Button(dlg, text="保存阈值", style='Accent.TButton',
+                       command=save).grid(row=6, column=1, columnspan=2, pady=20)
 
         def _on_generate_report(self):
             if not self.selected_patient_id:
@@ -784,7 +925,8 @@ if GUI_AVAILABLE:
                 modal("打印", res['message'], parent=parent)
 
             bf = ttk.Frame(dlg); bf.pack(pady=10)
-            ttk.Button(bf, text="直接打印", command=do_direct).pack(side=tk.LEFT, padx=6)
+            ttk.Button(bf, text="直接打印", style='Accent.TButton',
+                       command=do_direct).pack(side=tk.LEFT, padx=6)
             ttk.Button(bf, text="浏览器打印预览", command=do_preview).pack(side=tk.LEFT, padx=6)
             ttk.Button(bf, text="取消", command=dlg.destroy).pack(side=tk.LEFT, padx=6)
 
@@ -817,7 +959,8 @@ if GUI_AVAILABLE:
                     messagebox.showerror("错误", str(e), parent=dlg); return
                 messagebox.showinfo("成功", "密码已修改，请重新登录", parent=dlg)
                 dlg.destroy(); self._on_quit()
-            ttk.Button(dlg, text="提交", command=submit).pack(pady=8)
+            ttk.Button(dlg, text="提交", style='Accent.TButton',
+                       command=submit).pack(pady=8)
 
         def _on_audit_log(self):
             items = auth_service.list_audit(limit=200)
@@ -871,7 +1014,7 @@ def _login_dialog(root):
             err.set(str(e)); pvar.set(''); p_entry.focus_set(); return
         dlg.destroy()
 
-    ttk.Button(dlg, text="登 录", command=submit).pack(pady=8)
+    ttk.Button(dlg, text="登 录", style='Accent.TButton', command=submit).pack(pady=8)
     dlg.bind('<Return>', submit)
     u_entry.focus_set()
     root.wait_window(dlg)

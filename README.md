@@ -24,6 +24,19 @@
 
 **零外部依赖**，Python 标准库即可运行；Python 3.6 及以上均可（3.7+ 的 `ThreadingHTTPServer` / `capture_output` 已做兼容，GUI 文案避开 Tcl 不支持的非 BMP 字符）。
 
+## 🖼 界面预览
+
+| Web 概览（浅色） | Web（深色模式） |
+|---|---|
+| ![Web 浅色](doc/images/web-dashboard-light.png) | ![Web 深色](doc/images/web-dashboard-dark.png) |
+
+| tkinter 桌面端 | 移动端（390px） |
+|---|---|
+| ![GUI](doc/images/gui-desktop.png) | ![移动端](doc/images/web-mobile.png) |
+
+Web 端为响应式仪表盘：KPI 卡片（含 24 点趋势线）、患者侧栏、报警/历史/审计分段视图、
+深色模式、A4 打印页；桌面端使用扁平化 ttk 主题与 KPI 汇总条。
+
 ## 🚀 快速开始
 
 ```bash
@@ -113,6 +126,7 @@ python3 test/test_services.py
 | 历史日志 | 时间轴记录查询 / 范围过滤 |
 | 报告生成 | 单人完整病情报告（含统计、违规类型）/ 保存为文件 |
 | 报告打印 | A4 排版打印，可选打印机（Web/GUI/CLI 均有选择器），含阈值、统计、报警明细、日志 |
+| 现代界面 | Web 响应式仪表盘（KPI 卡片 + 趋势线 + 深色模式）、桌面端扁平化主题 |
 | 身份认证 | 账号口令登录（PBKDF2 散列），连续失败锁定 |
 | 权限控制 | 管理员 / 医生 / 护士三级角色，敏感操作按角色放行 |
 | 操作审计 | 登录、改阈值、出院、确认报警、越权等全程留痕 |
