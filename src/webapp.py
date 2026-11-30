@@ -18,7 +18,7 @@ from src.utils.db import init_database, METRIC_NAMES, METRIC_UNITS, VIOLATION_NA
 from src.services.patient_service import PatientService
 from src.services.monitor_service import MonitorService, AlarmService
 from src.services.report_service import ReportService
-from src.services.print_service import build_report_html, PrintError
+from src.services import print_service
 from src.services import auth_service
 from src.models.log_dao import LogDAO
 from src.models.threshold_dao import ThresholdDAO
@@ -137,9 +137,9 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 pid = int(u.path.split('/')[3])
                 try:
-                    page = build_report_html(pid, operator=user['display_name'],
-                                             auto_print=True)
-                except PrintError as e:
+                    page = print_service.build_report_html(
+                        pid, operator=user['display_name'], auto_print=True)
+                except print_service.PrintError as e:
                     self._send({'ok': False, 'error': str(e)}, 400)
                     return
                 self._audit(user, 'report.print', target=f'P{pid:03d}',
@@ -154,6 +154,16 @@ class Handler(BaseHTTPRequestHandler):
                 self._audit(user, 'report.view', target=f'P{pid:03d}')
                 self._send(report if report else {'error': '生成失败'},
                            ctype='text/plain; charset=utf-8')
+            elif u.path == '/api/printers':
+                user = self._need('report.view')
+                if not user:
+                    return
+                kind, detail = print_service.detect_printer()
+                self._send({'ok': True,
+                            'printers': print_service.list_printers(),
+                            'default': print_service.default_printer(),
+                            'backend': kind or '',
+                            'backend_detail': detail})
             elif u.path == '/api/audit':
                 user = self._need('audit.view')
                 if not user:
@@ -256,6 +266,24 @@ class Handler(BaseHTTPRequestHandler):
                                      note=body.get('note') or f"{user['role_name']}确认处理")
                 self._audit(user, 'alarm.confirm', target=f'#{aid}')
                 self._send({'ok': True, 'msg': '报警已处理'})
+
+            elif u.path.startswith('/api/print/'):
+                user = self._need('report.view')
+                if not user:
+                    return
+                pid = int(u.path.rsplit('/', 1)[-1])
+                try:
+                    res = print_service.print_report_direct(
+                        pid, operator=user['display_name'],
+                        printer=(body.get('printer') or None))
+                except print_service.PrintError as e:
+                    self._audit(user, 'report.print', target=f'P{pid:03d}',
+                                detail=f'打印失败: {e}')
+                    self._send({'ok': False, 'error': str(e)}, 400)
+                    return
+                self._audit(user, 'report.print', target=f'P{pid:03d}',
+                            detail=f"打印机 {res['printer']}")
+                self._send({'ok': True, 'msg': f"已提交到「{res['printer']}」"})
 
             elif u.path == '/api/collect':
                 user = self._need('collect.manual')
@@ -417,6 +445,19 @@ pre{white-space:pre-wrap;font-family:Consolas,monospace;font-size:12px;backgroun
   </div>
 </div></div>
 
+<div class="modal" id="mPrint"><div class="box" style="width:min(460px,94vw)">
+  <h3>打印病情报告</h3>
+  <div class="frow"><label>打印机</label>
+    <select id="prSel" style="flex:1;padding:7px;border:1px solid #ccc;border-radius:4px;font-size:13px"></select>
+  </div>
+  <div class="muted" id="prTip" style="margin:10px 0"></div>
+  <div style="text-align:right;margin-top:12px">
+    <button onclick="hide('mPrint')">取消</button>
+    <button onclick="printPreview()">浏览器打印预览</button>
+    <button class="primary" onclick="printToPrinter()" id="prGo">直接打印</button>
+  </div>
+</div></div>
+
 <script>
 const M = __METRICS__;
 const VN = __VIOLATIONS__;
@@ -425,6 +466,8 @@ const CAN_WRITE = USER.role === 'admin' || USER.role === 'doctor';
 let state = null, cur = null, detail = null, known = null;
 
 const $ = id => document.getElementById(id);
+const esc = v => String(v == null ? '' : v).replace(/[&<>"']/g,
+  c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const hide = id => $(id).classList.remove('show');
 const show = id => $(id).classList.add('show');
 
@@ -568,8 +611,35 @@ async function collect(){
   toast(r.ok?'✅ 采集完成':('❌ '+(r.error||'失败')));
   refresh();
 }
-function printReport(){
+async function printReport(){
   if(!cur) return;
+  const r = await api('/api/printers');
+  if(!r.ok){ toast('❌ '+(r.error||'无法获取打印机列表')); return; }
+  const sel = $('prSel');
+  sel.innerHTML = '<option value="">系统默认打印机</option>' + r.printers.map(p =>
+    `<option value="${esc(p.name)}" ${p.default?'selected':''}>${esc(p.name)}` +
+    `${p.status?'（'+esc(p.status)+'）':''}</option>`).join('');
+  if(r.printers.length){
+    $('prGo').disabled = false;
+    $('prTip').textContent = `检测到 ${r.printers.length} 台打印机` +
+      (r.default ? `，默认：${r.default}` : '，未设置默认打印机');
+  } else {
+    $('prGo').disabled = true;
+    $('prTip').textContent = r.backend === '' || !r.backend
+      ? '未检测到系统打印命令（' + (r.backend_detail||'') + '），请使用浏览器打印预览'
+      : '未查询到打印机队列，可先用浏览器打印预览选择打印机或另存为 PDF';
+  }
+  show('mPrint');
+}
+async function printToPrinter(){
+  const printer = $('prSel').value || null;
+  const r = await api('/api/print/'+cur, {method:'POST',
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify({printer})});
+  if(r.ok){ hide('mPrint'); toast('🖨 '+(r.msg||'已提交打印')); }
+  else { toast('❌ '+(r.error||'打印失败')); }
+}
+function printPreview(){
+  hide('mPrint');
   window.open('/api/report/'+cur+'/print', '_blank');
 }
 function downloadReport(){

@@ -3,6 +3,7 @@
 运行方式: python3 test/test_services.py
 """
 import os
+import shutil
 import sys
 
 # 让测试脚本可以从任意目录运行
@@ -271,6 +272,70 @@ def run_tests():
     except print_service.PrintError:
         missing = True
     check("不存在的患者打印报错", missing)
+
+    # ── 13. 打印机选择 ──
+    print("\n【13. 打印机选择 (list_printers / print_report_direct)】")
+    import tempfile
+    import stat as _stat
+
+    parsed = print_service._parse_lpstat(
+        "printer HP-1 is idle.  enabled since Mon 01 Jan 2026\n"
+        "printer Office is disabled.",
+        "system default destination: HP-1")
+    check("解析 lpstat 输出（名称/状态/默认）",
+          [(x['name'], x['status'], x['default']) for x in parsed] ==
+          [('HP-1', 'idle', True), ('Office', 'disabled', False)], f"实际: {parsed}")
+
+    os.environ['PMS_PRINTER'] = 'Office'
+    parsed2 = print_service._parse_lpstat("printer HP-1 is idle.", "")
+    check("PMS_PRINTER 可覆盖默认打印机",
+          parsed2 and parsed2[0]['default'] is False and
+          print_service._parse_lpstat("printer Office is idle.", '')[0]['default'] is True)
+    os.environ.pop('PMS_PRINTER', None)
+
+    # 用假的 lpstat / lp 验证真实调用链（Linux/macOS）
+    if os.name != 'nt':
+        fake_dir = tempfile.mkdtemp(prefix='pms_fake_print_')
+        record = os.path.join(fake_dir, 'args.txt')
+        lpstat_path = os.path.join(fake_dir, 'lpstat')
+        lp_path = os.path.join(fake_dir, 'lp')
+        with open(lpstat_path, 'w', encoding='utf-8') as f:
+            f.write('#!/bin/sh\n'
+                    'case "$1" in\n'
+                    '  -p) echo "printer HP-1 is idle.  enabled since Mon 01 Jan 2026";'
+                    ' echo "printer Office is disabled.";;\n'
+                    '  -d) echo "system default destination: HP-1";;\n'
+                    'esac\n')
+        with open(lp_path, 'w', encoding='utf-8') as f:
+            f.write(f'#!/bin/sh\necho "$@" > "{record}"\nexit 0\n')
+        for path in (lpstat_path, lp_path):
+            os.chmod(path, os.stat(path).st_mode | _stat.S_IEXEC)
+
+        old_path = os.environ.get('PATH', '')
+        os.environ['PATH'] = fake_dir + os.pathsep + old_path
+        os.environ.pop('PMS_PRINT_CMD', None)
+        try:
+            found = print_service.list_printers()
+            check("list_printers 发现打印机（模拟 lpstat）",
+                  [x['name'] for x in found] == ['HP-1', 'Office'] and
+                  print_service.default_printer() == 'HP-1', f"实际: {found}")
+
+            res = print_service.print_report_direct(1, operator='测试', printer='Office')
+            args = open(record, encoding='utf-8').read() if os.path.exists(record) else ''
+            check("直接打印指定打印机（-d Office）",
+                  res['ok'] and '-d Office' in args, f"实际参数: {args}")
+            check("返回所用打印机名", res['printer'] == 'Office')
+            os.remove(res['path'])
+        finally:
+            os.environ['PATH'] = old_path
+            shutil.rmtree(fake_dir, ignore_errors=True)
+
+    missing_direct = False
+    try:
+        print_service.print_report_direct(99999)
+    except print_service.PrintError:
+        missing_direct = True
+    check("直接打印不存在的患者报错", missing_direct)
 
     # ── 汇总 ──
     print("\n" + "=" * 60)

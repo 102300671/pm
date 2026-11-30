@@ -263,6 +263,96 @@ def build_report_html(patient_id, operator='', start_time=None, end_time=None,
 """
 
 
+# ═══════════════════════════ 打印机发现 ═══════════════════════════
+
+def _run(cmd, timeout=10):
+    """执行探测命令；失败时返回空字符串，不抛异常"""
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError):
+        return ''
+    return proc.stdout if proc.returncode == 0 else ''
+
+
+def _parse_lpstat(printers_out, default_out):
+    """解析 `lpstat -p` 与 `lpstat -d` 的输出（独立函数，便于测试）"""
+    default = ''
+    for line in (default_out or '').splitlines():
+        line = line.strip()
+        if line.lower().startswith('system default destination:'):
+            default = line.split(':', 1)[1].strip()
+    env_default = os.environ.get('PMS_PRINTER', '').strip()
+    if env_default:
+        default = env_default
+
+    result = []
+    seen = set()
+    for line in (printers_out or '').splitlines():
+        line = line.strip()
+        if line.startswith('printer '):
+            parts = line.split(None, 2)      # printer <name> is <status>
+            if len(parts) < 2:
+                continue
+            name = parts[1]
+            status = parts[2][3:].strip() if len(parts) > 2 and parts[2].startswith('is ') else ''
+            status = status.split(' since ')[0].split('.')[0].strip()
+        elif ' accepting ' in line:          # lpstat -a 形式：<name> accepting requests since ...
+            name = line.split(' accepting ', 1)[0].strip()
+            status = 'accepting'
+        else:
+            continue
+        if name in seen:
+            continue
+        seen.add(name)
+        result.append({'name': name, 'status': status, 'default': name == default})
+    return result
+
+
+def list_printers():
+    """
+    列出可用打印机。
+    :return: [{'name': str, 'status': str, 'default': bool}, ...]
+    """
+    if os.environ.get('PMS_PRINT_CMD', '').strip():
+        return []          # 自定义打印命令不可枚举，交由使用者自行指定
+
+    if sys.platform == 'win32':
+        script = ('$d=(Get-CimInstance Win32_Printer -Filter "Default=True").Name; '
+                  'Get-Printer | ForEach-Object { $_.Name + "|" + ($_.Name -eq $d) }')
+        out = _run(['powershell', '-NoProfile', '-NonInteractive', '-Command', script])
+        items = []
+        for line in out.splitlines():
+            line = line.strip()
+            if '|' not in line:
+                continue
+            name, flag = line.rsplit('|', 1)
+            items.append({'name': name.strip(), 'status': '',
+                          'default': flag.strip().lower() == 'true'})
+        env_default = os.environ.get('PMS_PRINTER', '').strip()
+        if env_default:
+            for it in items:
+                it['default'] = (it['name'] == env_default)
+        return items
+
+    lpstat = shutil.which('lpstat')
+    if not lpstat:
+        return []
+    printers_out = _run([lpstat, '-p'])
+    default_out = _run([lpstat, '-d'])
+    if not printers_out:
+        # 部分系统需要 -a 才列队列（例如仅配置了队列）
+        printers_out = _run([lpstat, '-a'])
+    return _parse_lpstat(printers_out, default_out)
+
+
+def default_printer():
+    """返回默认打印机名，没有则返回空串"""
+    for p in list_printers():
+        if p['default']:
+            return p['name']
+    return ''
+
+
 # ═══════════════════════════ 打印投递 ═══════════════════════════
 
 def detect_printer():
@@ -341,6 +431,37 @@ def _submit(kind, detail, path, printer=None, title='患者病情报告'):
     return ' '.join(shlex.quote(c) for c in cmd)
 
 
+def _effective_printer(printer):
+    """未显式指定时，读取 PMS_PRINTER 环境变量"""
+    return (printer or os.environ.get('PMS_PRINTER', '').strip() or None)
+
+
+def print_report_direct(patient_id, operator='', printer=None,
+                        start_time=None, end_time=None):
+    """
+    直接提交到系统打印机（失败即抛 PrintError，不回退浏览器）。
+    供 Web「按所选打印机打印」与需要明确结果的服务端调用。
+
+    :return: {'ok': True, 'mode': 'printer', 'path': str, 'command': str, 'printer': str}
+    """
+    if not collect_report_data(patient_id, start_time, end_time):
+        raise PrintError('患者不存在')
+    printer = _effective_printer(printer)
+
+    kind, detail = detect_printer()
+    if kind is None:
+        raise PrintError(detail or '未检测到可用的打印命令')
+    if kind == 'windows' and printer:
+        raise PrintError('Windows 下无法指定打印机，请改用浏览器打印预览选择打印机')
+
+    text = build_report_text(patient_id, operator, start_time, end_time)
+    path = _write_temp(text, '.txt',
+                       encoding='utf-8-sig' if kind == 'windows' else 'utf-8')
+    used = _submit(kind, detail, path, printer=printer)
+    return {'ok': True, 'mode': 'printer', 'path': path, 'command': used,
+            'printer': printer or '系统默认'}
+
+
 def print_report(patient_id, operator='', printer=None, force_browser=False,
                  start_time=None, end_time=None):
     """
@@ -350,6 +471,7 @@ def print_report(patient_id, operator='', printer=None, force_browser=False,
     """
     if not collect_report_data(patient_id, start_time, end_time):
         raise PrintError('患者不存在')
+    printer = _effective_printer(printer)
 
     kind, detail = detect_printer()
 

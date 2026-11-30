@@ -218,8 +218,7 @@ def cli_mode():
                         print(f"  ✅ 已保存: {p}")
                     if input("  打印报告? (y/n): ").strip().lower() == 'y':
                         try:
-                            res = print_service.print_report(
-                                pid, operator=user['display_name'])
+                            res = _cli_print_report(pid, user['display_name'])
                         except print_service.PrintError as e:
                             print(f"  ❌ 打印失败: {e}")
                         else:
@@ -311,6 +310,33 @@ def _ask_pid():
     except ValueError: pass
     print("  ❌ 无效编号")
     return None
+
+
+def _cli_print_report(pid, operator):
+    """CLI 打印：列出打印机供选择；输入 p 走浏览器打印预览"""
+    printers = print_service.list_printers()
+    if not printers:
+        print("  (未检测到打印机，改用浏览器打印预览)")
+        return print_service.print_report(pid, operator=operator, force_browser=True)
+
+    print("\n  可用打印机:")
+    for i, p in enumerate(printers, 1):
+        print(f"    {i}. {p['name']}" + ('（默认）' if p['default'] else ''))
+    sel = input("  选择打印机编号（回车=系统默认，p=浏览器预览）: ").strip().lower()
+    if sel == 'p':
+        return print_service.print_report(pid, operator=operator, force_browser=True)
+
+    printer = None
+    if sel:
+        try:
+            idx = int(sel)
+            if 1 <= idx <= len(printers):
+                printer = printers[idx - 1]['name']
+            else:
+                print("  ⚠️ 编号超出范围，使用系统默认打印机")
+        except ValueError:
+            print("  ⚠️ 无效输入，使用系统默认打印机")
+    return print_service.print_report_direct(pid, operator=operator, printer=printer)
 
 
 def _cli_alarm(violations):
@@ -678,14 +704,60 @@ if GUI_AVAILABLE:
 
         def _print_patient(self, pid, parent=None):
             parent = parent or self.root
-            try:
-                res = print_service.print_report(pid, operator=self.user['display_name'])
-            except print_service.PrintError as e:
-                messagebox.showerror("打印失败", str(e), parent=parent); return
-            self._audit('report.print', target=f"P{pid:03d}",
-                        detail=f"方式 {res.get('mode', '-')}")
-            show = messagebox.showinfo if res['ok'] else messagebox.showwarning
-            show("打印", res['message'], parent=parent)
+            printers = print_service.list_printers()
+            default_name = print_service.default_printer()
+
+            dlg = tk.Toplevel(parent); dlg.title("打印病情报告"); dlg.geometry("440x235")
+            dlg.transient(parent); dlg.grab_set(); dlg.resizable(False, False)
+            tk.Label(dlg, text="选择打印机", font=("", 11, "bold")).pack(pady=(16, 6))
+
+            options = [('', '（系统默认）')] + [
+                (p['name'], p['name'] + ('（默认）' if p['default'] else '')) for p in printers]
+            combo = ttk.Combobox(dlg, values=[o[1] for o in options],
+                                 state='readonly', width=34)
+            if printers:
+                combo.current(next((i for i, o in enumerate(options)
+                                    if o[0] == default_name), 0))
+            else:
+                combo.current(0)
+            combo.pack(pady=4)
+
+            tip = tk.StringVar(value=(
+                f"检测到 {len(printers)} 台打印机" if printers else
+                "未检测到系统打印机：可使用浏览器打印预览（可选打印机/另存为 PDF）"))
+            tk.Label(dlg, textvariable=tip, foreground="#666").pack(pady=4)
+
+            def do_direct():
+                if not printers:
+                    messagebox.showinfo("提示", "未检测到打印机，请使用浏览器打印预览",
+                                        parent=dlg)
+                    return
+                name = options[combo.current()][0] or None
+                try:
+                    res = print_service.print_report_direct(
+                        pid, operator=self.user['display_name'], printer=name)
+                except print_service.PrintError as e:
+                    messagebox.showerror("打印失败", str(e), parent=dlg); return
+                self._audit('report.print', target=f"P{pid:03d}",
+                            detail=f"打印机 {res['printer']}")
+                dlg.destroy()
+                messagebox.showinfo("打印", f"已提交到「{res['printer']}」", parent=parent)
+
+            def do_preview():
+                try:
+                    res = print_service.print_report(pid, operator=self.user['display_name'],
+                                                     force_browser=True)
+                except print_service.PrintError as e:
+                    messagebox.showerror("打印失败", str(e), parent=dlg); return
+                self._audit('report.print', target=f"P{pid:03d}", detail='浏览器打印预览')
+                dlg.destroy()
+                modal = messagebox.showinfo if res['ok'] else messagebox.showwarning
+                modal("打印", res['message'], parent=parent)
+
+            bf = ttk.Frame(dlg); bf.pack(pady=10)
+            ttk.Button(bf, text="🖨 直接打印", command=do_direct).pack(side=tk.LEFT, padx=6)
+            ttk.Button(bf, text="浏览器打印预览", command=do_preview).pack(side=tk.LEFT, padx=6)
+            ttk.Button(bf, text="取消", command=dlg.destroy).pack(side=tk.LEFT, padx=6)
 
         def _on_about(self):
             messagebox.showinfo("关于",
