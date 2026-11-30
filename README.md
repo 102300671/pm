@@ -16,13 +16,14 @@
 
 | 分类 | 选型 |
 |------|------|
-| 语言 | Python 3.6+（已在 3.6.15 / 3.12 实测） |
+| 语言 | Python 3.6+（Web/CLI 已实测 3.6.15）；桌面端需 3.9+ |
 | 数据库 | SQLite 3 |
-| GUI | tkinter (Python 标准库) |
+| 桌面 GUI | **PySide6（Qt 6）**，未安装时自动回退 tkinter |
 | 定时任务 | threading 后台线程（30 秒周期） |
 | 安全 | PBKDF2 口令散列 + 会话令牌 + 角色授权 + 操作审计 |
 
-**零外部依赖**，Python 标准库即可运行；Python 3.6 及以上均可（3.7+ 的 `ThreadingHTTPServer` / `capture_output` 已做兼容，GUI 文案避开 Tcl 不支持的非 BMP 字符）。
+**Web / CLI 零外部依赖**，Python 标准库即可运行（3.6+ 也兼容）；桌面模式额外需要 PySide6：
+`pip install -r requirements-gui.txt`。
 
 ## 🖼 界面预览
 
@@ -30,12 +31,17 @@
 |---|---|
 | ![Web 浅色](doc/images/web-dashboard-light.png) | ![Web 深色](doc/images/web-dashboard-dark.png) |
 
-| tkinter 桌面端 | 移动端（390px） |
+| 桌面端（PySide6，浅色） | 桌面端（PySide6，深色） |
 |---|---|
-| ![GUI](doc/images/gui-desktop.png) | ![移动端](doc/images/web-mobile.png) |
+| ![桌面浅色](doc/images/gui-qt-light.png) | ![桌面深色](doc/images/gui-qt-dark.png) |
+
+| 移动端（390px） | tkinter 兜底模式 |
+|---|---|
+| ![移动端](doc/images/web-mobile.png) | ![tkinter](doc/images/gui-desktop.png) |
 
 Web 端为响应式仪表盘：KPI 卡片（含 24 点趋势线）、患者侧栏、报警/历史/审计分段视图、
-深色模式、A4 打印页；桌面端使用扁平化 ttk 主题与 KPI 汇总条。
+深色模式、A4 打印页。桌面端基于 PySide6/Qt6：同一套设计令牌（卡片、品牌蓝、KPI 卡、趋势线、
+深浅主题），未安装 PySide6 时自动回退到扁平化 tkinter 界面。
 
 ## 🚀 快速开始
 
@@ -46,8 +52,12 @@ cd patient-monitor
 # 默认 Web 模式（推荐）：启动本地服务并自动打开浏览器
 python3 main.py
 
-# tkinter 桌面 GUI 模式（可选）
+# 桌面模式（推荐安装 PySide6；未安装则自动回退 tkinter）
+pip install -r requirements-gui.txt
 python3 main.py --gui
+
+# 强制使用 tkinter 界面（不装 PySide6 时）
+python3 main.py --tk
 
 # 命令行交互模式（可选）
 python3 main.py --cli
@@ -126,7 +136,7 @@ python3 test/test_services.py
 | 历史日志 | 时间轴记录查询 / 范围过滤 |
 | 报告生成 | 单人完整病情报告（含统计、违规类型）/ 保存为文件 |
 | 报告打印 | A4 排版打印，可选打印机（Web/GUI/CLI 均有选择器），含阈值、统计、报警明细、日志 |
-| 现代界面 | Web 响应式仪表盘（KPI 卡片 + 趋势线 + 深色模式）、桌面端扁平化主题 |
+| 现代界面 | Web 响应式仪表盘；桌面端 PySide6 原生窗口（KPI 卡片 + 趋势线 + 深色模式），tkinter 兜底 |
 | 身份认证 | 账号口令登录（PBKDF2 散列），连续失败锁定 |
 | 权限控制 | 管理员 / 医生 / 护士三级角色，敏感操作按角色放行 |
 | 操作审计 | 登录、改阈值、出院、确认报警、越权等全程留痕 |

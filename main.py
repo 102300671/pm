@@ -1,6 +1,10 @@
 """
 患者监护系统 - 主程序入口
-自动检测 tkinter：有 → 启动 GUI；无 → 启动 CLI 降级模式
+
+三种界面模式：
+- 默认：Web 模式（零依赖，浏览器）
+- --gui：桌面模式，优先 PySide6（现代 Qt 界面），未安装则回退 tkinter
+- --cli：命令行模式
 """
 import sys
 import os
@@ -1021,15 +1025,24 @@ def _login_dialog(root):
     return result['session']
 
 
-def run_gui():
-    """tkinter GUI 模式 —— 修复 WSLg / Windows 高 DPI 下窗口不可见/越界问题"""
+def run_gui_tk():
+    """tkinter GUI 模式（备用）—— 修复 WSLg / Windows 高 DPI 下窗口不可见/越界问题"""
+    if not GUI_AVAILABLE:
+        print("❌ 未安装 PySide6，且当前环境没有 tkinter。")
+        print("   请执行 `pip install PySide6` 使用桌面模式，或用默认的 Web 模式：python3 main.py")
+        return
     if sys.platform == 'win32':
         try:
             import ctypes
             ctypes.windll.shcore.SetProcessDpiAwareness(1)  # 修复 Windows 高 DPI 模糊/偏移
         except Exception:
             pass
-    root = tk.Tk()
+    try:
+        root = tk.Tk()
+    except tk.TclError as e:
+        print(f"❌ 无法打开图形界面（{e}）")
+        print("   无图形环境下请使用 Web 模式：python3 main.py")
+        return
     root.withdraw()
     session = _login_dialog(root)
     if not session:
@@ -1053,10 +1066,25 @@ def run_gui():
         app.monitor.stop()
 
 
+def run_gui():
+    """桌面模式：优先 PySide6，未安装时回退 tkinter"""
+    try:
+        from src.gui_qt import run_qt
+    except ImportError as e:
+        print(f"[GUI] 未安装 PySide6（{e}），回退 tkinter 界面。")
+        print("      想要现代界面请执行：pip install PySide6")
+    else:
+        run_qt()
+        return
+    run_gui_tk()
+
+
 def main():
     argv = sys.argv[1:]
     if '--gui' in argv:
         run_gui()
+    elif '--tk' in argv:
+        run_gui_tk()
     elif '--cli' in argv:
         cli_mode()
     else:
