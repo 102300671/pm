@@ -23,6 +23,7 @@ from src.utils.db import init_database, METRIC_NAMES, METRIC_UNITS, VIOLATION_NA
 from src.services.patient_service import PatientService
 from src.services.monitor_service import MonitorService, AlarmService
 from src.services.report_service import ReportService
+from src.services import print_service
 from src.services import auth_service
 from src.models.log_dao import LogDAO
 from src.models.threshold_dao import ThresholdDAO
@@ -215,6 +216,16 @@ def cli_mode():
                         p = f"report_P{pid:03d}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
                         ReportService.save_report(pid, p)
                         print(f"  ✅ 已保存: {p}")
+                    if input("  打印报告? (y/n): ").strip().lower() == 'y':
+                        try:
+                            res = print_service.print_report(
+                                pid, operator=user['display_name'])
+                        except print_service.PrintError as e:
+                            print(f"  ❌ 打印失败: {e}")
+                        else:
+                            _audit('report.print', target=f'P{pid:03d}',
+                                   detail=f"方式 {res.get('mode', '-')}")
+                            print(f"  {'✅' if res['ok'] else '⚠️'} {res['message']}")
             input("\n  回车继续...")
 
         elif choice == '7':
@@ -351,6 +362,7 @@ if GUI_AVAILABLE:
                 file_menu.add_command(label="阈值设置", command=self._on_set_thresholds)
             if auth_service.can(self.user, 'report.view'):
                 file_menu.add_command(label="生成报告", command=self._on_generate_report)
+                file_menu.add_command(label="打印报告", command=self._on_print_report)
             file_menu.add_separator()
             file_menu.add_command(label="修改密码", command=self._on_password)
             file_menu.add_command(label="退出登录", command=self._on_quit)
@@ -654,7 +666,26 @@ if GUI_AVAILABLE:
                     messagebox.showinfo("成功", f"已保存:\n{path}")
             bf = ttk.Frame(dlg); bf.pack(fill=tk.X, pady=5)
             ttk.Button(bf, text="💾 保存报告", command=save).pack(side=tk.LEFT, padx=10)
+            ttk.Button(bf, text="🖨 打印",
+                       command=lambda: self._print_patient(self.selected_patient_id, parent=dlg)
+                       ).pack(side=tk.LEFT, padx=4)
             ttk.Button(bf, text="关闭", command=dlg.destroy).pack(side=tk.RIGHT, padx=10)
+
+        def _on_print_report(self):
+            if not self.selected_patient_id:
+                messagebox.showinfo("提示", "请先在左侧选择患者"); return
+            self._print_patient(self.selected_patient_id)
+
+        def _print_patient(self, pid, parent=None):
+            parent = parent or self.root
+            try:
+                res = print_service.print_report(pid, operator=self.user['display_name'])
+            except print_service.PrintError as e:
+                messagebox.showerror("打印失败", str(e), parent=parent); return
+            self._audit('report.print', target=f"P{pid:03d}",
+                        detail=f"方式 {res.get('mode', '-')}")
+            show = messagebox.showinfo if res['ok'] else messagebox.showwarning
+            show("打印", res['message'], parent=parent)
 
         def _on_about(self):
             messagebox.showinfo("关于",

@@ -18,6 +18,7 @@ from src.utils.db import init_database, METRIC_NAMES, METRIC_UNITS, VIOLATION_NA
 from src.services.patient_service import PatientService
 from src.services.monitor_service import MonitorService, AlarmService
 from src.services.report_service import ReportService
+from src.services.print_service import build_report_html, PrintError
 from src.services import auth_service
 from src.models.log_dao import LogDAO
 from src.models.threshold_dao import ThresholdDAO
@@ -130,6 +131,20 @@ class Handler(BaseHTTPRequestHandler):
                     'latest': LogDAO.get_latest(pid, limit=10),
                     'history': LogDAO.get_range(pid)[-50:],
                 })
+            elif u.path.startswith('/api/report/') and u.path.endswith('/print'):
+                user = self._need('report.view')
+                if not user:
+                    return
+                pid = int(u.path.split('/')[3])
+                try:
+                    page = build_report_html(pid, operator=user['display_name'],
+                                             auto_print=True)
+                except PrintError as e:
+                    self._send({'ok': False, 'error': str(e)}, 400)
+                    return
+                self._audit(user, 'report.print', target=f'P{pid:03d}',
+                            detail=f"打印人 {user['display_name']}")
+                self._send(page, ctype='text/html; charset=utf-8')
             elif u.path.startswith('/api/report/'):
                 user = self._need('report.view')
                 if not user:
@@ -343,6 +358,7 @@ pre{white-space:pre-wrap;font-family:Consolas,monospace;font-size:12px;backgroun
           <button class="primary" onclick="openTh()" id="thBtn" disabled>修改阈值</button>
           <button onclick="report()" id="repBtn" disabled>生成报告</button>
           <button onclick="downloadReport()" id="dlBtn" disabled>下载报告</button>
+          <button onclick="printReport()" id="prBtn" disabled>🖨 打印报告</button>
         </div>
       </div>
     </div>
@@ -446,7 +462,7 @@ async function selectPatient(pid){
   cur = pid;
   $('disBtn').disabled = !CAN_WRITE;
   $('thBtn').disabled = !CAN_WRITE;
-  $('repBtn').disabled = false; $('dlBtn').disabled = false;
+  $('repBtn').disabled = false; $('dlBtn').disabled = false; $('prBtn').disabled = false;
   renderPatients(); await loadDetail();
 }
 
@@ -551,6 +567,10 @@ async function collect(){
   const r = await api('/api/collect', {method:'POST'});
   toast(r.ok?'✅ 采集完成':('❌ '+(r.error||'失败')));
   refresh();
+}
+function printReport(){
+  if(!cur) return;
+  window.open('/api/report/'+cur+'/print', '_blank');
 }
 function downloadReport(){
   if(!cur) return;

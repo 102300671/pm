@@ -225,6 +225,53 @@ def run_tests():
         mode = os.stat(DB_PATH).st_mode & 0o777
         check("数据库文件权限为 600", mode == 0o600, f"实际: {oct(mode)}")
 
+    # ── 12. 病情报告打印 ──
+    print("\n【12. 病情报告打印 (print_service)】")
+    from src.services import print_service
+
+    text = print_service.build_report_text(1, operator='测试打印')
+    check("打印文本包含患者姓名", '张三' in text)
+    check("打印文本包含违规类型与处理人", '违规' in text and '处理人' in text)
+
+    html = print_service.build_report_html(1, operator='测试打印')
+    check("打印 HTML 含表格与患者姓名", '<table' in html and '张三' in html)
+    check("打印 HTML 含打印样式与违规类型", '@media print' in html and '违规类型' in html)
+
+    kind, detail = print_service.detect_printer()
+    check("打印后端可检测（命令或说明）", bool(detail))
+    check("打印后端类型合法", kind in (None, 'custom', 'windows', 'lp', 'lpr'),
+          f"实际: {kind}")
+
+    # 用 /bin/true 模拟打印机，验证「生成文件 → 提交命令」全链路
+    os.environ['PMS_PRINT_CMD'] = '/bin/true' if os.name != 'nt' else 'cd'
+    try:
+        res = print_service.print_report(1, operator='测试打印')
+        check("打印投递成功（模拟打印机）",
+              res['ok'] and res['mode'] == 'printer' and os.path.exists(res['path']))
+        if os.name != 'nt':
+            check("打印临时文件权限 600",
+                  (os.stat(res['path']).st_mode & 0o777) == 0o600)
+        os.remove(res['path'])
+    finally:
+        os.environ.pop('PMS_PRINT_CMD', None)
+
+    # 打印命令失败时应自动退回浏览器预览 / 落盘，不抛未捕获异常
+    os.environ['PMS_PRINT_CMD'] = '/bin/false' if os.name != 'nt' else 'cd'
+    try:
+        res2 = print_service.print_report(1, operator='测试打印')
+        check("打印失败时优雅退化", res2['ok'] is False and res2['mode'] in ('browser', 'file'))
+        if res2.get('path') and os.path.exists(res2['path']):
+            os.remove(res2['path'])
+    finally:
+        os.environ.pop('PMS_PRINT_CMD', None)
+
+    missing = False
+    try:
+        print_service.build_report_text(99999)
+    except print_service.PrintError:
+        missing = True
+    check("不存在的患者打印报错", missing)
+
     # ── 汇总 ──
     print("\n" + "=" * 60)
     total = passed + failed

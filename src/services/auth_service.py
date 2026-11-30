@@ -44,6 +44,7 @@ ACTION_LABELS = {
     'threshold.update': '修改安全阈值',
     'alarm.confirm':    '确认报警',
     'report.view':      '查看病情报告',
+    'report.print':     '打印病情报告',
     'collect.manual':   '手动触发采集',
     'password.change':  '修改口令',
     'audit.view':       '查看审计日志',
