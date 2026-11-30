@@ -22,8 +22,8 @@
 | 定时任务 | threading 后台线程（30 秒周期） |
 | 安全 | PBKDF2 口令散列 + 会话令牌 + 角色授权 + 操作审计 |
 
-**Web / CLI 零外部依赖**，Python 标准库即可运行（3.6+ 也兼容）；桌面模式额外需要 PySide6：
-`pip install -r requirements-gui.txt`。
+**Web / CLI 零外部依赖**，Python 标准库即可运行（3.6+ 也兼容）；桌面模式额外需要 PySide6（见 `requirements.txt`）。
+默认已在本项目的 `.venv` 里装好，直接用 `.venv/bin/python main.py --gui` 即可启动（Windows 为 `.venv\Scripts\python`）。
 
 ## 🖼 界面预览
 
@@ -52,9 +52,12 @@ cd patient-monitor
 # 默认 Web 模式（推荐）：启动本地服务并自动打开浏览器
 python3 main.py
 
-# 桌面模式（推荐安装 PySide6；未安装则自动回退 tkinter）
-pip install -r requirements-gui.txt
-python3 main.py --gui
+# 桌面模式（PySide6；项目自带 .venv，可直接用；未安装则自动回退 tkinter）
+.venv/bin/python main.py --gui          # Windows: .venv\Scripts\python main.py --gui
+
+# 若还没有虚拟环境：
+# python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+# python3 main.py --gui  # 没有 PySide6 时会自动回退 tkinter
 
 # 强制使用 tkinter 界面（不装 PySide6 时）
 python3 main.py --tk
