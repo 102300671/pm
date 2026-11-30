@@ -71,7 +71,8 @@ class MonitorService:
                     if not AlarmDAO.exists_pending(pid, v['metric_type']):
                         AlarmDAO.insert(pid, v['metric_type'],
                                         v['current_value'],
-                                        v['lower_bound'], v['upper_bound'])
+                                        v['lower_bound'], v['upper_bound'],
+                                        v['violation_type'])
                         violations_this_round.append(v)
 
             if violations_this_round and self.on_alarm:

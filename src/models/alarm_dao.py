@@ -6,14 +6,23 @@ from src.utils.db import get_connection
 
 class AlarmDAO:
     @staticmethod
-    def insert(patient_id, metric_type, current_value, threshold_lower, threshold_upper):
+    def insert(patient_id, metric_type, current_value, threshold_lower, threshold_upper,
+               violation_type=None):
+        """
+        :param violation_type: 'high' 过高 / 'low' 过低；未给出时按当前值与上限比较推断
+        """
+        if violation_type not in ('high', 'low'):
+            violation_type = 'high' if (
+                threshold_upper is not None and current_value > threshold_upper) else 'low'
         conn = get_connection()
         cur = conn.cursor()
         cur.execute("""
             INSERT INTO alarm (patient_id, metric_type, current_value,
-                              threshold_lower, threshold_upper, status)
-            VALUES (?, ?, ?, ?, ?, 'pending')
-        """, (patient_id, metric_type, current_value, threshold_lower, threshold_upper))
+                              threshold_lower, threshold_upper, violation_type,
+                              alarm_time, status)
+            VALUES (?, ?, ?, ?, ?, ?, datetime('now','localtime'), 'pending')
+        """, (patient_id, metric_type, current_value,
+              threshold_lower, threshold_upper, violation_type))
         alarm_id = cur.lastrowid
         conn.commit()
         conn.close()
@@ -52,7 +61,7 @@ class AlarmDAO:
         conn = get_connection()
         cur = conn.cursor()
         cur.execute("""
-            UPDATE alarm SET status='handled', handler=?, handle_note=?, handle_time=CURRENT_TIMESTAMP
+            UPDATE alarm SET status='handled', handler=?, handle_note=?, handle_time=datetime('now','localtime')
             WHERE alarm_id = ?
         """, (handler, note, alarm_id))
         conn.commit()

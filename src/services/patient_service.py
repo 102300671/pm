@@ -8,7 +8,7 @@ from src.models.threshold_dao import ThresholdDAO
 DEFAULT_METRICS = ['pulse', 'temperature', 'systolic_bp', 'diastolic_bp', 'heart_rate']
 DEFAULT_RANGES = {
     'pulse':        (60.0, 100.0),
-    'temperature':  (36.0, 37.5),
+    'temperature':  (36.0, 37.3),
     'systolic_bp':  (90.0, 140.0),
     'diastolic_bp': (60.0, 90.0),
     'heart_rate':   (60.0, 100.0),

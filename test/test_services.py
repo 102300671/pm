@@ -146,6 +146,85 @@ def run_tests():
     check("报告保存到文件", save_ok and os.path.exists('/tmp/test_report.txt'))
     os.remove('/tmp/test_report.txt')
 
+    # ── 8. 违规类型落库 ──
+    print("\n【8. 违规类型（violation_type）】")
+    aid = AlarmDAO.insert(2, 'temperature', 39.2, 36.0, 37.5)
+    alarm = [a for a in AlarmDAO.get_pending() if a['alarm_id'] == aid][0]
+    check("报警记录写入违规类型（过高）", alarm['violation_type'] == 'high',
+          f"实际: {alarm.get('violation_type')}")
+
+    aid2 = AlarmDAO.insert(3, 'pulse', 50, 60, 100)
+    alarm2 = [a for a in AlarmDAO.get_pending() if a['alarm_id'] == aid2][0]
+    check("报警记录写入违规类型（过低）", alarm2['violation_type'] == 'low',
+          f"实际: {alarm2.get('violation_type')}")
+
+    # ── 9. 身份认证与授权 ──
+    print("\n【9. 身份认证与角色授权 (auth_service)】")
+    from src.services import auth_service
+
+    session = auth_service.login('doctor', 'doctor@123', ip='test')
+    check("正确口令登录成功（医生）", session['user']['role'] == 'doctor')
+    token = session['token']
+    check("会话令牌可取回用户", (auth_service.user_of(token) or {}).get('username') == 'doctor')
+
+    bad_login = False
+    try:
+        auth_service.login('doctor', 'wrong-password', ip='test')
+    except auth_service.AuthError:
+        bad_login = True
+    check("错误口令被拒绝", bad_login)
+
+    doctor = auth_service.user_of(token)
+    check("医生可修改阈值", auth_service.can(doctor, 'threshold.write'))
+    check("医生可维护患者", auth_service.can(doctor, 'patient.write'))
+
+    nurse = auth_service.login('nurse', 'nurse@123', ip='test')['user']
+    check("护士不能修改阈值", not auth_service.can(nurse, 'threshold.write'))
+    check("护士可确认报警", auth_service.can(nurse, 'alarm.confirm'))
+
+    denied = False
+    try:
+        auth_service.require(nurse, 'audit.view', ip='test')
+    except auth_service.AuthError:
+        denied = True
+    check("护士查看审计被拒绝并记入审计", denied)
+
+    auth_service.logout(token, ip='test')
+    check("退出后会话失效", auth_service.user_of(token) is None)
+
+    # ── 10. 审计日志 ──
+    print("\n【10. 操作审计 (audit_log)】")
+    admin = auth_service.login('admin', 'admin@123', ip='test')
+    auth_service.audit(admin['user'], 'threshold.update', target='P001',
+                       detail='体温 36.0~37.3', ip='test')
+    items = auth_service.list_audit(limit=100)
+    check("审计记录包含登录成功", any(i['action'] == 'login' for i in items))
+    check("审计记录包含敏感操作", any(i['action'] == 'threshold.update' for i in items))
+    check("审计记录包含越权尝试", any(i['action'] == 'access.denied' for i in items))
+    check("审计记录带中文动作名", all(i['action_label'] for i in items))
+
+    auth_service.change_password(admin['user'], 'admin@123', 'NewPass@2026', ip='test')
+    check("修改口令成功且可用新口令登录",
+          auth_service.login('admin', 'NewPass@2026', ip='test')['user']['role'] == 'admin')
+
+    # ── 11. 数据存储安全 ──
+    print("\n【11. 数据存储安全】")
+    import sqlite3
+    conn = sqlite3.connect(DB_PATH)
+    conn.row_factory = sqlite3.Row
+    alarm_cols = [r[1] for r in conn.execute("PRAGMA table_info(alarm)").fetchall()]
+    check("alarm 表含 violation_type 列", 'violation_type' in alarm_cols)
+
+    row = conn.execute("SELECT password_hash, salt FROM sys_user WHERE username='admin'").fetchone()
+    check("口令以 PBKDF2 散列存储（非明文）",
+          row is not None and len(row['password_hash']) == 64
+          and row['salt'] and 'admin' not in row['password_hash'])
+    conn.close()
+
+    if os.name != 'nt':
+        mode = os.stat(DB_PATH).st_mode & 0o777
+        check("数据库文件权限为 600", mode == 0o600, f"实际: {oct(mode)}")
+
     # ── 汇总 ──
     print("\n" + "=" * 60)
     total = passed + failed

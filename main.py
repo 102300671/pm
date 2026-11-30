@@ -6,6 +6,7 @@ import sys
 import os
 import threading
 import time
+import getpass
 from datetime import datetime
 
 # 确保 src 包可导入
@@ -18,10 +19,11 @@ try:
 except ImportError:
     GUI_AVAILABLE = False
 
-from src.utils.db import init_database, METRIC_NAMES, METRIC_UNITS
+from src.utils.db import init_database, METRIC_NAMES, METRIC_UNITS, VIOLATION_NAMES
 from src.services.patient_service import PatientService
 from src.services.monitor_service import MonitorService, AlarmService
 from src.services.report_service import ReportService
+from src.services import auth_service
 from src.models.log_dao import LogDAO
 from src.models.threshold_dao import ThresholdDAO
 
@@ -34,17 +36,54 @@ def _clear():
     os.system('cls' if os.name == 'nt' else 'clear')
 
 
-def _cli_header():
+def _cli_header(user=None):
     print("=" * 56)
     print("  🏥 患者监护系统 (CLI 模式)")
     print("=" * 56)
     print(f"  时间: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-    print(f"  提示: 未检测到 tkinter，已进入命令行模式")
+    if user:
+        print(f"  用户: {user['display_name']}（{user['role_name']}）")
     print("=" * 56)
+
+
+def _cli_login():
+    """CLI 登录，最多 3 次尝试"""
+    print("=" * 56)
+    print("  🏥 患者监护系统 —— 身份认证")
+    print("=" * 56)
+    for _ in range(3):
+        username = input("  账号: ").strip()
+        password = getpass.getpass("  密码: ")
+        try:
+            session = auth_service.login(username, password, ip='local')
+        except auth_service.AuthError as e:
+            print(f"  ❌ {e}\n")
+            continue
+        print(f"\n  ✅ 欢迎，{session['user']['display_name']}"
+              f"（{session['user']['role_name']}）\n")
+        return session
+    print("\n  ❌ 登录失败，程序退出")
+    return None
 
 
 def cli_mode():
     init_database()
+    session = _cli_login()
+    if not session:
+        return
+    user = session['user']
+
+    def _allow(action, target=''):
+        """校验当前角色是否可执行该动作，不足时打印原因"""
+        try:
+            auth_service.require(user, action, target=target, ip='local')
+            return True
+        except auth_service.AuthError as e:
+            print(f"\n  ❌ {e}")
+            return False
+
+    def _audit(action, target='', detail=''):
+        auth_service.audit(user, action, target=target, detail=detail, ip='local')
 
     monitor = MonitorService(
         interval=30,
@@ -56,17 +95,19 @@ def cli_mode():
 
     while True:
         _clear()
-        _cli_header()
+        _cli_header(user)
         print("""
   【主菜单】
    1. 查看所有在院患者
    2. 查看某患者最新生命体征
    3. 查看待处理报警
    4. 确认处理报警
-   5. 设置/修改阈值
+   5. 设置/修改阈值          [医生/管理员]
    6. 生成病情报告
-   7. 新增患者
-   8. 手动触发一次采集
+   7. 新增患者              [医生/管理员]
+   8. 手动触发一次采集        [医生/管理员]
+   9. 修改登录密码
+  10. 查看审计日志           [管理员]
    0. 退出
 """)
         choice = input("  请选择 > ").strip()
@@ -108,13 +149,16 @@ def cli_mode():
             for a in alarms:
                 name = METRIC_NAMES.get(a['metric_type'], a['metric_type'])
                 unit = METRIC_UNITS.get(a['metric_type'], '')
+                vtype = VIOLATION_NAMES.get(a.get('violation_type') or '', '-')
                 print(f"  #{a['alarm_id']} | {a['alarm_time']} | "
                       f"{a['patient_name']}({a['ward_no']}-{a['bed_no']}) | "
-                      f"{name} {a['current_value']}{unit} "
+                      f"{name} {a['current_value']}{unit} {vtype} "
                       f"→ {a['threshold_lower']}~{a['threshold_upper']}")
             input("\n  回车继续...")
 
         elif choice == '4':
+            if not _allow('alarm.confirm'):
+                input("\n  回车继续..."); continue
             alarms = AlarmService.list_pending()
             if not alarms:
                 print("\n  ✅ 没有待处理报警")
@@ -125,7 +169,9 @@ def cli_mode():
                 ids = input("  输入要确认的报警编号 (空格分隔): ").strip()
                 for sid in ids.split():
                     try:
-                        AlarmService.confirm(int(sid), handler='CLI用户', note='命令行确认')
+                        AlarmService.confirm(int(sid), handler=user['display_name'],
+                                             note='命令行确认')
+                        _audit('alarm.confirm', target=f'#{sid}')
                         print(f"  ✅ 报警 #{sid} 已处理")
                     except ValueError:
                         print(f"  ❌ 无效: {sid}")
@@ -133,7 +179,7 @@ def cli_mode():
 
         elif choice == '5':
             pid = _ask_pid()
-            if pid:
+            if pid and _allow('threshold.write', target=f'P{pid:03d}'):
                 patient = PatientService.get(pid)
                 print(f"\n  为 {patient['name']} 设置阈值 (直接回车保持不变)")
                 for m in ['pulse', 'temperature', 'systolic_bp', 'diastolic_bp', 'heart_rate']:
@@ -147,7 +193,10 @@ def cli_mode():
                         try:
                             lo, hi = float(lo_s), float(hi_s)
                             if lo < hi:
-                                ThresholdDAO.upsert(pid, m, lo, hi, setter='CLI医生')
+                                ThresholdDAO.upsert(pid, m, lo, hi,
+                                                    setter=user['display_name'])
+                                _audit('threshold.update', target=f'P{pid:03d}',
+                                       detail=f'{METRIC_NAMES[m]} {lo}~{hi}')
                                 print(f"  ✅ {METRIC_NAMES[m]}: {lo} ~ {hi}")
                             else:
                                 print("  ❌ 下限必须小于上限")
@@ -160,6 +209,7 @@ def cli_mode():
             if pid:
                 report = ReportService.generate(pid)
                 if report:
+                    _audit('report.view', target=f'P{pid:03d}')
                     print(report)
                     if input("  保存到文件? (y/n): ").strip().lower() == 'y':
                         p = f"report_P{pid:03d}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.txt"
@@ -168,6 +218,8 @@ def cli_mode():
             input("\n  回车继续...")
 
         elif choice == '7':
+            if not _allow('patient.write'):
+                input("\n  回车继续..."); continue
             print("\n  新增患者")
             data = {}
             data['name'] = input("  姓名 *: ").strip()
@@ -181,13 +233,47 @@ def cli_mode():
             data['doctor'] = input("  主治医生: ").strip() or None
             data['diagnosis'] = input("  诊断: ").strip() or None
             pid = PatientService.add(data)
+            _audit('patient.add', target=f'P{pid:03d}', detail=f"姓名 {data['name']}")
             print(f"  ✅ 新增成功！P{pid:03d}，已创建默认阈值")
             input("\n  回车继续...")
 
         elif choice == '8':
+            if not _allow('collect.manual'):
+                input("\n  回车继续..."); continue
             print("\n  正在手动触发一次采集...")
             monitor._tick()
+            _audit('collect.manual', detail='手动触发一次采集')
             print("  ✅ 采集完成")
+            input("\n  回车继续...")
+
+        elif choice == '9':
+            print("\n  修改登录密码")
+            old = getpass.getpass("  原密码: ")
+            new = getpass.getpass("  新密码（至少 6 位）: ")
+            again = getpass.getpass("  再次输入新密码: ")
+            if new != again:
+                print("  ❌ 两次输入不一致")
+            else:
+                try:
+                    auth_service.change_password(user, old, new, ip='local')
+                    print("  ✅ 密码已修改，请重新登录")
+                    input("\n  回车继续...")
+                    monitor.stop()
+                    return
+                except auth_service.AuthError as e:
+                    print(f"  ❌ {e}")
+            input("\n  回车继续...")
+
+        elif choice == '10':
+            if not _allow('audit.view'):
+                input("\n  回车继续..."); continue
+            items = auth_service.list_audit(limit=50)
+            print(f"\n  🔐 最近审计记录（{len(items)} 条）")
+            print(f"  {'时间':<20}{'账号':<10}{'角色':<10}{'操作':<16}{'对象'}")
+            print("  " + "-" * 68)
+            for a in items:
+                print(f"  {a['created_at']:<20}{a['username']:<10}{a['role']:<10}"
+                      f"{a['action_label']:<16}{a['target'] or '-'}")
             input("\n  回车继续...")
 
         elif choice == '0':
@@ -237,8 +323,10 @@ REFRESH_MS = 3000
 if GUI_AVAILABLE:
     class PatientMonitorApp:
         """主应用"""
-        def __init__(self, root):
+        def __init__(self, root, session):
             self.root = root
+            self.session = session
+            self.user = session['user']
             self.root.title("🏥 患者监护系统 - Patient Monitoring System")
             self.root.geometry("1100x700")
             self.root.minsize(950, 600)
@@ -252,15 +340,27 @@ if GUI_AVAILABLE:
             self._refresh()
             self.monitor.start()
 
+        def _audit(self, action, target='', detail=''):
+            auth_service.audit(self.user, action, target=target, detail=detail, ip='local')
+
         def _build_ui(self):
             menubar = tk.Menu(self.root)
             file_menu = tk.Menu(menubar, tearoff=0)
-            file_menu.add_command(label="新增患者", command=self._on_add_patient)
-            file_menu.add_command(label="阈值设置", command=self._on_set_thresholds)
-            file_menu.add_command(label="生成报告", command=self._on_generate_report)
+            if auth_service.can(self.user, 'patient.write'):
+                file_menu.add_command(label="新增患者", command=self._on_add_patient)
+                file_menu.add_command(label="阈值设置", command=self._on_set_thresholds)
+            if auth_service.can(self.user, 'report.view'):
+                file_menu.add_command(label="生成报告", command=self._on_generate_report)
             file_menu.add_separator()
-            file_menu.add_command(label="退出", command=self._on_quit)
+            file_menu.add_command(label="修改密码", command=self._on_password)
+            file_menu.add_command(label="退出登录", command=self._on_quit)
             menubar.add_cascade(label="操作", menu=file_menu)
+
+            if auth_service.can(self.user, 'audit.view'):
+                audit_menu = tk.Menu(menubar, tearoff=0)
+                audit_menu.add_command(label="查看审计日志", command=self._on_audit_log)
+                menubar.add_cascade(label="审计", menu=audit_menu)
+
             help_menu = tk.Menu(menubar, tearoff=0)
             help_menu.add_command(label="关于", command=self._on_about)
             menubar.add_cascade(label="帮助", menu=help_menu)
@@ -287,8 +387,14 @@ if GUI_AVAILABLE:
             self.patient_tree.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
             self.patient_tree.bind('<<TreeviewSelect>>', self._on_patient_select)
             bf = ttk.Frame(left); bf.pack(fill=tk.X, padx=5, pady=5)
-            ttk.Button(bf, text="新增", command=self._on_add_patient).pack(side=tk.LEFT, padx=2)
-            ttk.Button(bf, text="出院", command=self._on_discharge).pack(side=tk.LEFT, padx=2)
+            can_write = auth_service.can(self.user, 'patient.write')
+            self.btn_add = ttk.Button(bf, text="新增", command=self._on_add_patient)
+            self.btn_add.pack(side=tk.LEFT, padx=2)
+            self.btn_discharge = ttk.Button(bf, text="出院", command=self._on_discharge)
+            self.btn_discharge.pack(side=tk.LEFT, padx=2)
+            if not can_write:
+                self.btn_add.state(['disabled'])
+                self.btn_discharge.state(['disabled'])
 
             right = ttk.Frame(paned)
             paned.add(right, weight=3)
@@ -328,9 +434,9 @@ if GUI_AVAILABLE:
             self.alarm_count_var = tk.StringVar(value="")
             ttk.Label(tb, textvariable=self.alarm_count_var, foreground='red',
                       font=("",10,"bold")).pack(side=tk.RIGHT)
-            acols = ('time','patient','ward','metric','value','range')
+            acols = ('time','patient','ward','metric','value','range','vtype')
             self.alarm_tree = ttk.Treeview(t2, columns=acols, show='headings')
-            for c, t in zip(acols, ['报警时间','患者','病房','指标','当前值','安全范围']):
+            for c, t in zip(acols, ['报警时间','患者','病房','指标','当前值','安全范围','违规类型']):
                 self.alarm_tree.heading(c, text=t); self.alarm_tree.column(c, width=110, anchor='center')
             self.alarm_tree.column('metric', width=140)
             self.alarm_tree.pack(fill=tk.BOTH, expand=True, padx=8, pady=(0,8))
@@ -351,7 +457,9 @@ if GUI_AVAILABLE:
             self._refresh_selected_patient()
             self._refresh_alarm()
             self.status_var.set(
-                f"最后更新: {datetime.now().strftime('%H:%M:%S')}  |  定时采集运行中 (间隔 30 秒)")
+                f"用户: {self.user['display_name']}（{self.user['role_name']}）"
+                f"  |  最后更新: {datetime.now().strftime('%H:%M:%S')}"
+                f"  |  定时采集运行中 (间隔 30 秒)")
             self.root.after(REFRESH_MS, self._refresh)
 
         def _refresh_patient_list(self):
@@ -421,7 +529,8 @@ if GUI_AVAILABLE:
                 self.alarm_tree.insert('', tk.END, iid=str(a['alarm_id']), values=(
                     a['alarm_time'], a['patient_name'], f"{a['ward_no']}-{a['bed_no']}",
                     METRIC_NAMES.get(mt, mt), a['current_value'],
-                    f"{a['threshold_lower']} ~ {a['threshold_upper']}"))
+                    f"{a['threshold_lower']} ~ {a['threshold_upper']}",
+                    VIOLATION_NAMES.get(a.get('violation_type') or '', '-')))
             self.alarm_count_var.set(f"待处理: {len(alarms)}")
 
         def _handle_alarm(self, vs): self.root.after(0, lambda: self._alarm_dialog(vs))
@@ -453,7 +562,10 @@ if GUI_AVAILABLE:
             if not sel:
                 messagebox.showinfo("提示", "请先选择一条报警记录"); return
             if not messagebox.askyesno("确认", "确定已处理该报警？"): return
-            for iid in sel: AlarmService.confirm(int(iid), handler='护士', note='GUI 确认处理')
+            for iid in sel:
+                AlarmService.confirm(int(iid), handler=self.user['display_name'],
+                                     note='GUI 确认处理')
+                self._audit('alarm.confirm', target=f'#{iid}')
             self._refresh_alarm(); messagebox.showinfo("成功", "报警已标记为已处理")
 
         def _on_add_patient(self):
@@ -471,6 +583,7 @@ if GUI_AVAILABLE:
                     messagebox.showerror("错误", "姓名和性别必填", parent=dlg); return
                 data['age'] = int(data['age']) if data['age'].isdigit() else None
                 pid = PatientService.add(data)
+                self._audit('patient.add', target=f'P{pid:03d}', detail=f"姓名 {data['name']}")
                 messagebox.showinfo("成功", f"新增 P{pid:03d}", parent=dlg)
                 dlg.destroy(); self._refresh()
             ttk.Button(dlg, text="提交", command=submit).grid(row=7, column=0, columnspan=2, pady=15)
@@ -481,6 +594,7 @@ if GUI_AVAILABLE:
             p = PatientService.get(self.selected_patient_id)
             if messagebox.askyesno("出院确认", f"确定让 {p['name']} (P{p['patient_id']:03d}) 出院？"):
                 PatientService.discharge(p['patient_id'])
+                self._audit('patient.discharge', target=f"P{p['patient_id']:03d}")
                 self.selected_patient_id = None; self._refresh()
 
         def _on_set_thresholds(self):
@@ -512,7 +626,9 @@ if GUI_AVAILABLE:
                         lo, hi = float(lv.get()), float(hv.get())
                         if lo >= hi:
                             messagebox.showerror("错误", f"{METRIC_NAMES[m]}: 下限<上限", parent=dlg); return
-                        ThresholdDAO.upsert(pid, m, lo, hi, setter='医生')
+                        ThresholdDAO.upsert(pid, m, lo, hi, setter=self.user['display_name'])
+                        self._audit('threshold.update', target=f'P{pid:03d}',
+                                    detail=f'{METRIC_NAMES[m]} {lo}~{hi}')
                     except ValueError:
                         messagebox.showerror("错误", f"{METRIC_NAMES[m]}: 请输入数字", parent=dlg); return
                 messagebox.showinfo("成功", "阈值已保存", parent=dlg)
@@ -524,6 +640,7 @@ if GUI_AVAILABLE:
                 messagebox.showinfo("提示", "请先在左侧选择患者"); return
             report = ReportService.generate(self.selected_patient_id)
             if report is None: messagebox.showerror("错误", "无法生成报告"); return
+            self._audit('report.view', target=f"P{self.selected_patient_id:03d}")
             dlg = tk.Toplevel(self.root); dlg.title("病情报告"); dlg.geometry("720x600")
             text = tk.Text(dlg, font=("Consolas",10), wrap='none'); text.pack(fill=tk.BOTH, expand=True, padx=5, pady=5)
             text.insert('1.0', report); text.config(state='disabled')
@@ -544,14 +661,90 @@ if GUI_AVAILABLE:
                 "患者监护系统 (Patient Monitoring System)\n"
                 "──────────────────────────────────\n"
                 "《软件工程》综合实验\n"
-                "技术栈: Python 3 + SQLite + tkinter")
+                "技术栈: Python 3 + SQLite + tkinter\n"
+                f"当前用户: {self.user['display_name']}（{self.user['role_name']}）")
 
-        def _on_quit(self): self.monitor.stop(); self.root.destroy()
+        def _on_password(self):
+            dlg = tk.Toplevel(self.root); dlg.title("修改登录密码"); dlg.geometry("380x250")
+            dlg.transient(self.root); dlg.grab_set()
+            tk.Label(dlg, text=f"账号: {self.user['username']}（{self.user['role_name']}）",
+                     foreground="#555").pack(pady=(14, 6))
+            frm = ttk.Frame(dlg); frm.pack()
+            vars_ = []
+            for i, text in enumerate(['原密码', '新密码', '确认新密码']):
+                ttk.Label(frm, text=text).grid(row=i, column=0, sticky='e', padx=6, pady=6)
+                v = tk.StringVar(); vars_.append(v)
+                ttk.Entry(frm, textvariable=v, show='*', width=22).grid(row=i, column=1, pady=6)
+            def submit():
+                if vars_[1].get() != vars_[2].get():
+                    messagebox.showerror("错误", "两次输入的新密码不一致", parent=dlg); return
+                try:
+                    auth_service.change_password(self.user, vars_[0].get(),
+                                                 vars_[1].get(), ip='local')
+                except auth_service.AuthError as e:
+                    messagebox.showerror("错误", str(e), parent=dlg); return
+                messagebox.showinfo("成功", "密码已修改，请重新登录", parent=dlg)
+                dlg.destroy(); self._on_quit()
+            ttk.Button(dlg, text="提交", command=submit).pack(pady=8)
+
+        def _on_audit_log(self):
+            items = auth_service.list_audit(limit=200)
+            dlg = tk.Toplevel(self.root); dlg.title("审计日志"); dlg.geometry("880x520")
+            cols = ('time', 'user', 'role', 'action', 'target', 'detail', 'ip')
+            tree = ttk.Treeview(dlg, columns=cols, show='headings')
+            for c, t, w in [('time','时间',150),('user','账号',90),('role','角色',70),
+                            ('action','操作',120),('target','对象',90),('detail','详情',230),('ip','来源',90)]:
+                tree.heading(c, text=t); tree.column(c, width=w, anchor='center')
+            tree.column('detail', anchor='w')
+            for a in items:
+                tree.insert('', tk.END, values=(a['created_at'], a['username'], a['role'],
+                                                a['action_label'], a['target'] or '',
+                                                a['detail'] or '', a['ip'] or ''))
+            tree.pack(fill=tk.BOTH, expand=True, padx=8, pady=8)
+            ttk.Button(dlg, text="关闭", command=dlg.destroy).pack(pady=6)
+
+        def _on_quit(self):
+            auth_service.logout(self.session.get('token'), ip='local')
+            self.monitor.stop(); self.root.destroy()
 
 
 # ═══════════════════════════════════════════════════════════
 #  入口
 # ═══════════════════════════════════════════════════════════
+
+def _login_dialog(root):
+    """模态登录框；返回 {'token','user'} 或 None"""
+    result = {'session': None}
+    dlg = tk.Toplevel(root)
+    dlg.title("登录 - 患者监护系统")
+    dlg.geometry("380x260")
+    dlg.transient(root); dlg.grab_set(); dlg.resizable(False, False)
+    tk.Label(dlg, text="🏥 患者监护系统", font=("", 14, "bold")).pack(pady=(18, 2))
+    tk.Label(dlg, text="请使用院内账号登录，所有操作将记入审计日志",
+             foreground="#888").pack()
+    frm = ttk.Frame(dlg); frm.pack(pady=12)
+    ttk.Label(frm, text="账号").grid(row=0, column=0, sticky='e', padx=6, pady=6)
+    uvar = tk.StringVar(); u_entry = ttk.Entry(frm, textvariable=uvar, width=22)
+    u_entry.grid(row=0, column=1, pady=6)
+    ttk.Label(frm, text="密码").grid(row=1, column=0, sticky='e', padx=6, pady=6)
+    pvar = tk.StringVar(); p_entry = ttk.Entry(frm, textvariable=pvar, width=22, show='*')
+    p_entry.grid(row=1, column=1, pady=6)
+    err = tk.StringVar()
+    ttk.Label(dlg, textvariable=err, foreground="#c62828").pack()
+
+    def submit(*_):
+        try:
+            result['session'] = auth_service.login(uvar.get(), pvar.get(), ip='local')
+        except auth_service.AuthError as e:
+            err.set(str(e)); pvar.set(''); p_entry.focus_set(); return
+        dlg.destroy()
+
+    ttk.Button(dlg, text="登 录", command=submit).pack(pady=8)
+    dlg.bind('<Return>', submit)
+    u_entry.focus_set()
+    root.wait_window(dlg)
+    return result['session']
+
 
 def run_gui():
     """tkinter GUI 模式 —— 修复 WSLg / Windows 高 DPI 下窗口不可见/越界问题"""
@@ -562,7 +755,13 @@ def run_gui():
         except Exception:
             pass
     root = tk.Tk()
-    app = PatientMonitorApp(root)
+    root.withdraw()
+    session = _login_dialog(root)
+    if not session:
+        root.destroy()
+        print("❌ 未登录或取消登录，程序退出")
+        return
+    app = PatientMonitorApp(root, session)
     root.update_idletasks()
     # 屏幕可能报告物理像素（如 WSLg 2520x1680），用 85% 比例+固定左上偏移，避免窗口超出可视区
     sw, sh = root.winfo_screenwidth(), root.winfo_screenheight()

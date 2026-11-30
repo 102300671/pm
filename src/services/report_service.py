@@ -7,7 +7,7 @@ from src.models.patient_dao import PatientDAO
 from src.models.log_dao import LogDAO
 from src.models.threshold_dao import ThresholdDAO
 from src.models.alarm_dao import AlarmDAO
-from src.utils.db import METRIC_NAMES, METRIC_UNITS
+from src.utils.db import METRIC_NAMES, METRIC_UNITS, VIOLATION_NAMES
 
 
 class ReportService:
@@ -33,8 +33,12 @@ class ReportService:
         alarm_lines = []
         for a in alarms:
             name = METRIC_NAMES.get(a['metric_type'], a['metric_type'])
-            direction = '过高' if a['current_value'] > a['threshold_upper'] else '过低'
+            direction = VIOLATION_NAMES.get(a.get('violation_type') or '')
+            if not direction:
+                direction = '过高' if a['current_value'] > a['threshold_upper'] else '过低'
             status_text = '已处理' if a['status'] == 'handled' else '待处理'
+            if a.get('handler'):
+                status_text += f"（{a['handler']}）"
             alarm_lines.append(
                 f"  {a['alarm_time']} | {name} {a['current_value']} "
                 f"(范围 {a['threshold_lower']}~{a['threshold_upper']}) "

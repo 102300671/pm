@@ -10,8 +10,9 @@ class LogDAO:
         conn = get_connection()
         cur = conn.cursor()
         cur.execute("""
-            INSERT INTO log (patient_id, pulse, temperature, systolic_bp, diastolic_bp, heart_rate, ecg_summary)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO log (patient_id, record_time, pulse, temperature,
+                             systolic_bp, diastolic_bp, heart_rate, ecg_summary)
+            VALUES (?, datetime('now','localtime'), ?, ?, ?, ?, ?, ?)
         """, (patient_id,
               signals.get('pulse'),
               signals.get('temperature'),
