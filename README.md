@@ -139,6 +139,10 @@ python packaging/build_exe.py --onefile  # dist/PMS-GUI.exe（单文件）
 **GitHub Actions（无需 Windows）：** 推送到 `main` 或手动运行 `build-exe` 工作流，
 在 Actions 页面下载 `PMS-GUI-windows-onedir` / `PMS-GUI-windows-onefile` 两个 artifact。
 
+**安装包 / Release：** 推送 `v*` 标签（或手动运行 `release` 工作流）会自动构建
+`PMS-GUI-Setup-1.0.0.exe` 并发布 Release；资产含安装包、免安装便携 zip 与 SHA256 校验和。
+安装包按用户安装（无需管理员），可选桌面快捷方式；安装界面为英文（Inno Setup 默认语言）。
+
 **Linux / macOS：** 同样执行 `python packaging/build_exe.py`，产物为对应平台的可执行文件
 （本机已验证 Linux aarch64：`dist/PMS-GUI/` 约 187MB，`--version` 与桌面启动正常）。
 

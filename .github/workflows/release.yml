@@ -1,0 +1,78 @@
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: '版本号（不带 v），例如 1.0.0'
+        required: true
+        default: '1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  windows-release:
+    runs-on: windows-latest
+    env:
+      TAG_NAME: ${{ github.event_name == 'push' && github.ref_name || format('v{0}', github.event.inputs.version) }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build GUI (onedir)
+        run: python packaging/build_exe.py
+
+      - name: Package portable zip
+        run: Compress-Archive -Path dist/PMS-GUI -DestinationPath dist/PMS-GUI-windows-onedir.zip -Force
+
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+
+      - name: Build installer
+        run: |
+          $env:Path += ";C:\Program Files (x86)\Inno Setup 6"
+          iscc packaging\installer.iss
+
+      - name: List artifacts
+        run: Get-ChildItem dist | Select-Object Name, Length
+
+      - name: Checksums
+        run: |
+          $files = Get-ChildItem dist\PMS-GUI-Setup-*.exe, dist\PMS-GUI-windows-onedir.zip
+          $lines = foreach ($f in $files) {
+            "{0}  {1}" -f (Get-FileHash $f.FullName -Algorithm SHA256).Hash.ToLower(), $f.Name
+          }
+          $lines | Out-File -Encoding ascii dist\SHA256SUMS.txt
+          Get-Content dist\SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ env.TAG_NAME }}
+          name: 患者监护系统 ${{ env.TAG_NAME }}
+          body: |
+            Windows 桌面端（PySide6 / Qt 6）。
+
+            - `PMS-GUI-Setup-*.exe`：安装包（按用户安装，无需管理员权限）
+            - `PMS-GUI-windows-onedir.zip`：免安装便携版，解压后运行 `PMS-GUI/PMS-GUI.exe`
+            - `SHA256SUMS.txt`：校验和
+
+            安装包未签名，SmartScreen 提示时选择「更多信息 → 仍要运行」。
+          files: |
+            dist/PMS-GUI-Setup-*.exe
+            dist/PMS-GUI-windows-onedir.zip
+            dist/SHA256SUMS.txt
+          generate_release_notes: true
+          fail_on_unmatched_files: true
