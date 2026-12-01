@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""一键打包桌面端（PyInstaller）。
+"""One-click desktop build (PyInstaller).
 
 注意：PyInstaller 不能跨平台打包——Windows 的 .exe 必须在 Windows 上执行本脚本。
     python packaging/build_exe.py            # onedir，产物 dist/PMS-GUI/
@@ -29,13 +29,13 @@ if ONEFILE:
     target = dist / ('PMS-GUI.exe' if os.name == 'nt' else 'PMS-GUI')
 else:
     target = dist / 'PMS-GUI' / ('PMS-GUI.exe' if os.name == 'nt' else 'PMS-GUI')
-print('[build] 完成:', target)
+print('[build] done:', target)
 if target.exists():
     if target.is_file():
-        print('[build] 大小: %.1f MB' % (target.stat().st_size / 1024 / 1024))
+        print('[build] size: %.1f MB' % (target.stat().st_size / 1024 / 1024))
     else:
         total = sum(p.stat().st_size for p in target.rglob('*') if p.is_file())
-        print('[build] 目录大小: %.1f MB' % (total / 1024 / 1024))
+        print('[build] directory size: %.1f MB' % (total / 1024 / 1024))
 else:
-    print('[build] 未找到预期产物，请检查 dist/ 目录')
+    print('[build] target not found, check dist/')
     sys.exit(1)
