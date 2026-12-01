@@ -122,6 +122,28 @@ patient-monitor/
 └── diagrams/                   # 图表目录
 ```
 
+## 📦 打包桌面端（exe）
+
+PyInstaller **不能跨平台打包**：Windows 的 `.exe` 必须在 Windows 上构建（或交给 GitHub Actions）。
+打包配置在 `packaging/`，入口会自动进入桌面模式（`--version`、`--cli`、`--tk` 仍可用）。
+
+**Windows 本机：**
+
+```bash
+pip install -r requirements.txt
+pip install -r packaging/requirements-build.txt
+python packaging/build_exe.py            # dist/PMS-GUI/PMS-GUI.exe（onedir，推荐）
+python packaging/build_exe.py --onefile  # dist/PMS-GUI.exe（单文件）
+```
+
+**GitHub Actions（无需 Windows）：** 推送到 `main` 或手动运行 `build-exe` 工作流，
+在 Actions 页面下载 `PMS-GUI-windows-onedir` / `PMS-GUI-windows-onefile` 两个 artifact。
+
+**Linux / macOS：** 同样执行 `python packaging/build_exe.py`，产物为对应平台的可执行文件
+（本机已验证 Linux aarch64：`dist/PMS-GUI/` 约 187MB，`--version` 与桌面启动正常）。
+
+> 打包内含 PySide6、tkinter 兜底与 Web/CLI 代码；数据库在首次运行时写入用户目录，不随包分发。
+
 ## 🧪 运行测试
 
 ```bash

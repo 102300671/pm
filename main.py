@@ -1081,6 +1081,9 @@ def run_gui():
 
 def main():
     argv = sys.argv[1:]
+    if '--version' in argv:
+        print('患者监护系统 v1.0.0')
+        return
     if '--gui' in argv:
         run_gui()
     elif '--tk' in argv:

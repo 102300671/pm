@@ -1,0 +1,49 @@
+name: build-exe
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - mode: onedir
+            flag: ''
+          - mode: onefile
+            flag: --onefile
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build (PyInstaller)
+        run: python packaging/build_exe.py ${{ matrix.flag }}
+
+      - name: List dist
+        run: |
+          Get-ChildItem -Recurse dist | Select-Object FullName, Length
+
+      - name: Smoke test (onefile only)
+        if: matrix.mode == 'onefile'
+        run: |
+          dist\PMS-GUI.exe --version
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PMS-GUI-windows-${{ matrix.mode }}
+          path: dist/PMS-GUI*
+          if-no-files-found: error
